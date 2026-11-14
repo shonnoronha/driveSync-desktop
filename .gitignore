@@ -1,0 +1,25 @@
+# Gradle / build
+.gradle/
+build/
+.kotlin/
+out/
+
+# Local config (OAuth client id and secret, signing keys) — never commit
+local.properties
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+keystore.properties
+signing.properties
+client_secret*.json
+
+# Spike and throwaway code (results go to docs/spikes/)
+scratch/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
