@@ -1,18 +1,19 @@
-# Gradle / build
-.gradle/
-build/
-.kotlin/
-out/
+# Rust / build
+target/
+app/ui/dist/
+app/src-tauri/gen/
+*.profraw
+lcov.info
 
 # Local config (OAuth client id and secret, signing keys) — never commit
 local.properties
+.env
+.env.*
+*.key
+*.pem
+*.p12
 *.keystore
 *.jks
-*.p12
-*.pem
-*.key
-keystore.properties
-signing.properties
 client_secret*.json
 
 # Spike and throwaway code (results go to docs/spikes/)
