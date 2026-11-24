@@ -1,0 +1,24 @@
+[package]
+name = "drivesync-db"
+description = "Storage: SQLite (pairs, base snapshot, activity, conflicts), settings and app folders."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+drivesync-core = { path = "../drivesync-core" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+directories = "5"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+drivesync-core = { path = "../drivesync-core", features = ["testing"] }
+tempfile = "3"
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[lints]
+workspace = true
