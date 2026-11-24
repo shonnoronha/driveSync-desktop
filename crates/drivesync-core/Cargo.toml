@@ -1,0 +1,22 @@
+[package]
+name = "drivesync-core"
+description = "The Drive Sync engine: three-way planner, executor and store traits. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# In-memory fakes of the three stores, for this crate's tests and other crates' tests.
+testing = ["dep:md-5"]
+
+[dependencies]
+md-5 = { version = "0.10", optional = true }
+
+[dev-dependencies]
+drivesync-core = { path = ".", features = ["testing"] }
+md-5 = "0.10"
+
+[lints]
+workspace = true

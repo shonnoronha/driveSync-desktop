@@ -1,0 +1,3 @@
+[build]
+# The development machine has little RAM; CI may override this.
+jobs = 2
