@@ -4,6 +4,8 @@
 
 use std::fmt;
 use std::io::{Read, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::model::{BaseEntry, BaseSnapshot, LocalEntry, RelPath, RemoteEntry, Snapshot};
 
@@ -185,4 +187,35 @@ pub trait BaseStore: Send + Sync {
 pub enum BaseUpdate {
     Put(BaseEntry),
     Remove(RelPath),
+}
+
+/// Shared "stop now" flag for one run: quit, sleep, pause. Stores check it inside long transfers and backoffs.
+#[derive(Debug, Clone, Default)]
+pub struct CancelFlag(Arc<AtomicBool>);
+
+impl CancelFlag {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn reset(&self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    /// `Err(cancelled)` once the flag is set.
+    pub fn check(&self) -> StoreResult<()> {
+        if self.is_cancelled() {
+            Err(StoreError::cancelled())
+        } else {
+            Ok(())
+        }
+    }
 }

@@ -1,0 +1,29 @@
+[package]
+name = "drivesync-drive"
+description = "Google Drive REST v3 client and the Drive side of a pair (RemoteStore)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# An in-memory Drive that speaks the same HTTP subset, for tests here and in other crates.
+testing = ["dep:md-5"]
+
+[dependencies]
+drivesync-core = { path = "../drivesync-core" }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "http2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+rand = "0.8"
+url = "2"
+md-5 = { version = "0.10", optional = true }
+
+[dev-dependencies]
+drivesync-core = { path = "../drivesync-core", features = ["testing"] }
+drivesync-drive = { path = ".", features = ["testing"] }
+
+[lints]
+workspace = true

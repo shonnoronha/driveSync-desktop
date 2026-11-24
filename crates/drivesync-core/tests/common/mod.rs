@@ -231,7 +231,6 @@ pub struct PlanArgs {
     pub resolutions: HashMap<RelPath, ConflictPolicy>,
 }
 
-
 pub fn plan_of_with(
     local: Vec<LocalEntry>,
     remote: Vec<RemoteEntry>,

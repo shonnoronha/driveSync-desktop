@@ -1,0 +1,21 @@
+[package]
+name = "drivesync-local"
+description = "The computer side of a pair: LocalStore on std::fs, plus file watching."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+drivesync-core = { path = "../drivesync-core" }
+md-5 = "0.10"
+notify = "8"
+notify-debouncer-mini = "0.6"
+
+[dev-dependencies]
+drivesync-core = { path = "../drivesync-core", features = ["testing"] }
+tempfile = "3"
+
+[lints]
+workspace = true
