@@ -1,0 +1,10 @@
+//! The background sync service: the per-pair runner ([`runner`]), the scheduler ([`scheduler`]) and the app graph
+//! that wires everything together ([`app`]).
+
+pub mod app;
+pub mod runner;
+pub mod scheduler;
+
+pub use app::{AddPair, App, DriveFolderChoice, Event, NetworkStatus, NoticeKind, Notifier};
+pub use runner::{PairRunner, RunResult, SyncStores};
+pub use scheduler::{Host, Scheduler, SchedulerConfig, Trigger};
