@@ -1,0 +1,305 @@
+//! What the desktop shell and its UI say to each other. Plain serde types, compiled for both the native shell and
+//! the WebAssembly UI, so a mismatch between the two sides is a compile error.
+//!
+//! Commands are Tauri `invoke` calls named in [`cmd`]; their arguments are the `*Args` structs (sent as `{ args }`).
+//! The shell emits [`EVENT_STATE`] whenever anything the UI shows may have changed, and [`EVENT_PROGRESS`] with a
+//! [`ProgressView`] during runs.
+
+use serde::{Deserialize, Serialize};
+
+pub const EVENT_STATE: &str = "state-changed";
+pub const EVENT_PROGRESS: &str = "progress";
+/// Asks the UI to open a page ("folders", "conflicts", "activity", "settings").
+pub const EVENT_NAVIGATE: &str = "navigate";
+
+pub mod cmd {
+    pub const GET_STATE: &str = "get_state";
+    pub const SIGN_IN: &str = "sign_in";
+    pub const CANCEL_SIGN_IN: &str = "cancel_sign_in";
+    pub const SIGN_OUT: &str = "sign_out";
+    pub const PICK_FOLDER: &str = "pick_folder";
+    pub const DRIVE_FOLDERS: &str = "drive_folders";
+    pub const ADD_FOLDER: &str = "add_folder";
+    pub const FOLDER_DETAIL: &str = "folder_detail";
+    pub const SYNC_NOW: &str = "sync_now";
+    pub const PAUSE_ALL: &str = "pause_all";
+    pub const RESUME_ALL: &str = "resume_all";
+    pub const SET_FOLDER_ENABLED: &str = "set_folder_enabled";
+    pub const UPDATE_FOLDER: &str = "update_folder";
+    pub const REMOVE_FOLDER: &str = "remove_folder";
+    pub const FIX_FOLDER: &str = "fix_folder";
+    pub const CONFLICTS: &str = "conflicts";
+    pub const ANSWER_CONFLICT: &str = "answer_conflict";
+    pub const ACTIVITY: &str = "activity";
+    pub const UPDATE_SETTINGS: &str = "update_settings";
+    pub const REVEAL: &str = "reveal";
+    pub const OPEN_IN_DRIVE: &str = "open_in_drive";
+    pub const OPEN_URL: &str = "open_url";
+    pub const EXPORT_LOGS: &str = "export_logs";
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    #[default]
+    TwoWay,
+    UploadOnly,
+    DownloadOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Policy {
+    #[default]
+    KeepBoth,
+    NewestWins,
+    LocalWins,
+    RemoteWins,
+    Ask,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Idle,
+    Syncing,
+    Paused,
+    NeedsAttention,
+    WaitingForConfirmation,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct FolderSettings {
+    pub direction: Direction,
+    pub conflict_policy: Policy,
+    pub mirror_deletions: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderView {
+    pub id: String,
+    pub name: String,
+    pub local_path: String,
+    pub drive_folder_id: String,
+    pub settings: FolderSettings,
+    pub enabled: bool,
+    pub status: Status,
+    pub status_detail: Option<String>,
+    pub last_sync_at: Option<i64>,
+    pub progress: Option<ProgressView>,
+    pub watching: bool,
+    pub pending_conflicts: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressView {
+    /// `None` while checking both sides.
+    pub done: Option<usize>,
+    pub total: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgressEvent {
+    pub folder_id: String,
+    pub progress: Option<ProgressView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SettingsView {
+    pub sync_interval_minutes: u32,
+    pub pause_on_metered: bool,
+    pub metered_supported: bool,
+    pub device_name: String,
+    pub device_name_default: String,
+    pub log_retention_days: u32,
+    pub start_on_login: bool,
+    pub keep_running_when_closed: bool,
+    pub notifications: bool,
+    pub check_for_updates: bool,
+    pub theme: ThemeChoice,
+    pub accent: u32,
+    pub pure_black: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct AppState {
+    pub signed_in: bool,
+    /// False when this build has no Google sign-in client configured.
+    pub client_configured: bool,
+    pub signing_in: bool,
+    pub email: Option<String>,
+    pub paused: bool,
+    pub folders: Vec<FolderView>,
+    pub pending_conflicts: usize,
+    pub settings: SettingsView,
+    pub version: String,
+    pub data_folder: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DriveFolderView {
+    pub id: String,
+    pub name: String,
+    pub linked_by: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct AddFolderArgs {
+    pub local_path: String,
+    pub name: Option<String>,
+    pub link_folder_id: Option<String>,
+    pub settings: FolderSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderArgs {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SyncNowArgs {
+    /// `None` syncs every folder.
+    pub id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PauseArgs {
+    /// `None` until resumed.
+    pub minutes: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnableArgs {
+    pub id: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpdateFolderArgs {
+    pub id: String,
+    pub name: String,
+    pub settings: FolderSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemoveFolderArgs {
+    pub id: String,
+    pub trash_drive_folder: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fix {
+    TryAgain,
+    /// Re-pick the folder on this computer (moved, renamed, other drive). Merge only next run.
+    ChooseFolderAgain,
+    RecreateDriveFolder,
+    ConfirmDeletes,
+    RestoreInsteadOfDeleting,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FixArgs {
+    pub id: String,
+    pub fix: Fix,
+    /// For `ChooseFolderAgain`.
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileRow {
+    pub path: String,
+    pub is_folder: bool,
+    /// "synced", "conflict", "skipped".
+    pub state: String,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivityView {
+    pub id: i64,
+    pub folder_id: String,
+    pub folder_name: String,
+    pub time: i64,
+    /// "uploaded", "downloaded", "moved", "folder_created", "trashed_on_drive", "recycled_locally", "conflict",
+    /// "failed", "paused", "waiting_for_confirmation".
+    pub kind: String,
+    pub path: Option<String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderDetail {
+    pub folder: FolderView,
+    pub activity: Vec<ActivityView>,
+    pub files: Vec<FileRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConflictView {
+    pub folder_id: String,
+    pub folder_name: String,
+    pub path: String,
+    /// "both_modified", "both_new", "local_modified_remote_deleted", "local_deleted_remote_modified",
+    /// "destination_modified", "duplicate_remote_name", "type_mismatch".
+    pub kind: String,
+    /// "kept_both", "local_won", "remote_won", "kept_modified", "pending".
+    pub resolution: String,
+    pub conflict_copy: Option<String>,
+    pub detected_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    KeepLocal,
+    KeepDrive,
+    KeepBoth,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerArgs {
+    pub folder_id: String,
+    pub path: String,
+    pub answer: Answer,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivityArgs {
+    pub folder_id: Option<String>,
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RevealArgs {
+    pub id: String,
+    /// Relative path inside the folder; `None` for the folder itself.
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UrlArgs {
+    pub url: String,
+}
+
+/// The accents offered in Settings (the phone's eight seed colors).
+pub const ACCENTS: [(u32, &str); 8] = [
+    (0x3D7BF7, "Blue"),
+    (0x14A3A3, "Teal"),
+    (0x2E9E5B, "Green"),
+    (0xE0A100, "Yellow"),
+    (0xF2741F, "Orange"),
+    (0xE5484D, "Red"),
+    (0xE5579C, "Pink"),
+    (0x8A5CF6, "Purple"),
+];

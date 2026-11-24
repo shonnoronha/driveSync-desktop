@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "app/src-tauri"]
+# The desktop shell needs system WebKitGTK libraries; plain `cargo test` builds only the crates.
+default-members = ["crates/*"]
+exclude = ["app/ui"]
 
 [workspace.package]
 version = "0.1.0"

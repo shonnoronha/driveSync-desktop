@@ -1,0 +1,483 @@
+//! Onboarding, conflicts, activity and settings.
+
+use drivesync_ipc::*;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+
+use crate::{api, ctx, icon, icons};
+
+#[component]
+pub fn Onboarding() -> impl IntoView {
+    let c = ctx();
+    let signing_in = move || c.state.get().is_some_and(|s| s.signing_in);
+    let configured = move || c.state.get().is_some_and(|s| s.client_configured);
+    let sign_in = move |_| {
+        c.act(async { api::invoke0::<()>(cmd::SIGN_IN).await });
+        c.refresh();
+    };
+    view! {
+        <div class="onboarding">
+            <img src="logo.svg" alt="" width="96" height="96" />
+            <h1>"Drive Sync"</h1>
+            <p class="lead">
+                "Pick folders on this computer. They stay in two-way sync with folders inside Drive Sync in your Google Drive, the same folders your phone syncs."
+            </p>
+            <ul class="points">
+                <li>{icon(icons::LOCK)}<span>"Your files go only between this computer and your own Google Drive. No account of ours, no server in the middle."</span></li>
+                <li>{icon(icons::RESTORE_FROM_TRASH)}<span>"Nothing is ever deleted for good: deletes go to Drive's trash or a recycle folder, and a missing folder pauses instead of deleting."</span></li>
+                <li>{icon(icons::DIFFERENCE)}<span>"When a file changed on both sides, both versions are kept."</span></li>
+                <li>{icon(icons::INFO)}<span>"Drive Sync only sees files that Drive Sync put in Drive, on any of your devices. Files added from the Drive website stay invisible to it."</span></li>
+            </ul>
+            {move || {
+                if !configured() {
+                    view! {
+                        <p class="error-text">
+                            "This build has no Google sign-in client. Add drivesync.desktopClientId and drivesync.desktopClientSecret to local.properties and rebuild."
+                        </p>
+                    }
+                        .into_any()
+                } else if signing_in() {
+                    view! {
+                        <div class="waiting">
+                            <span class="spinner"></span>
+                            <span>"Waiting for the browser… Finish signing in there."</span>
+                            <button class="text-button" on:click=move |_| c.act(async { api::invoke0(cmd::CANCEL_SIGN_IN).await })>
+                                "Cancel"
+                            </button>
+                        </div>
+                    }
+                        .into_any()
+                } else {
+                    view! {
+                        <button class="filled-button large" on:click=sign_in>
+                            {icon(icons::ACCOUNT_CIRCLE)}
+                            "Sign in with Google"
+                        </button>
+                    }
+                        .into_any()
+                }
+            }}
+        </div>
+    }
+}
+
+fn kind_text(kind: &str) -> &'static str {
+    match kind {
+        "both_modified" => "Changed on both sides",
+        "both_new" => "Added on both sides",
+        "local_modified_remote_deleted" => "Changed here, deleted in Drive",
+        "local_deleted_remote_modified" => "Deleted here, changed in Drive",
+        "destination_modified" => "Changed on the copy side",
+        "duplicate_remote_name" => "Two files with one name in Drive",
+        "type_mismatch" => "A file on one side, a folder on the other",
+        _ => "Conflict",
+    }
+}
+
+fn resolution_text(r: &str) -> &'static str {
+    match r {
+        "kept_both" => "Both versions kept",
+        "local_won" => "This computer's version kept",
+        "remote_won" => "Drive's version kept",
+        "kept_modified" => "The changed file was kept",
+        _ => "Waiting for your choice",
+    }
+}
+
+#[component]
+pub fn ConflictsPage() -> impl IntoView {
+    let c = ctx();
+    let items: RwSignal<Vec<ConflictView>> = RwSignal::new(vec![]);
+    Effect::new(move |_| {
+        c.tick.get();
+        spawn_local(async move {
+            if let Ok(list) = api::invoke0::<Vec<ConflictView>>(cmd::CONFLICTS).await {
+                items.set(list);
+            }
+        });
+    });
+    let answer = move |folder_id: String, path: String, answer: Answer| {
+        c.act(async move { api::invoke(cmd::ANSWER_CONFLICT, &AnswerArgs { folder_id, path, answer }).await });
+    };
+    view! {
+        <section class="page">
+            <header class="page-header">
+                <h1>"Conflicts"</h1>
+            </header>
+            {move || {
+                let list = items.get();
+                if list.is_empty() {
+                    view! {
+                        <div class="empty">
+                            <span class="cookie">{icon(icons::CHECK_CIRCLE)}</span>
+                            <h2>"No conflicts"</h2>
+                            <p>"When a file changes on both sides before it syncs, it shows up here. Nothing is lost either way."</p>
+                        </div>
+                    }
+                        .into_any()
+                } else {
+                    view! {
+                        <div class="group">
+                            {list
+                                .into_iter()
+                                .map(|item| {
+                                    let pending = item.resolution == "pending";
+                                    let can_answer = pending && !matches!(item.kind.as_str(), "type_mismatch" | "duplicate_remote_name");
+                                    let modify_delete = item.kind.starts_with("local_modified") || item.kind.starts_with("local_deleted");
+                                    let (f1, p1) = (item.folder_id.clone(), item.path.clone());
+                                    let (f2, p2) = (item.folder_id.clone(), item.path.clone());
+                                    let (f3, p3) = (item.folder_id.clone(), item.path.clone());
+                                    view! {
+                                        <div class="row conflict">
+                                            <div class="row-main">
+                                                <strong>{item.path.clone()}</strong>
+                                                <span class="quiet">{format!("{} · {}", item.folder_name, kind_text(&item.kind))}</span>
+                                                <span class=if pending { "chip warn" } else { "chip" }>
+                                                    {resolution_text(&item.resolution)}
+                                                </span>
+                                                {item.conflict_copy.clone().map(|c| view! { <span class="quiet">{format!("The other version: {c}")}</span> })}
+                                                {(pending && !can_answer)
+                                                    .then(|| view! { <span class="quiet">"Rename or move one of them, and the next sync sorts it out."</span> })}
+                                            </div>
+                                            {can_answer
+                                                .then(|| {
+                                                    if modify_delete {
+                                                        view! {
+                                                            <div class="segmented">
+                                                                <button on:click=move |_| answer(f3.clone(), p3.clone(), Answer::KeepBoth)>"Keep the file"</button>
+                                                            </div>
+                                                        }
+                                                            .into_any()
+                                                    } else {
+                                                        view! {
+                                                            <div class="segmented">
+                                                                <button on:click=move |_| answer(f1.clone(), p1.clone(), Answer::KeepLocal)>"This computer's"</button>
+                                                                <button on:click=move |_| answer(f2.clone(), p2.clone(), Answer::KeepDrive)>"Drive's"</button>
+                                                                <button on:click=move |_| answer(f3.clone(), p3.clone(), Answer::KeepBoth)>"Both"</button>
+                                                            </div>
+                                                        }
+                                                            .into_any()
+                                                    }
+                                                })}
+                                        </div>
+                                    }
+                                })
+                                .collect_view()}
+                        </div>
+                    }
+                        .into_any()
+                }
+            }}
+        </section>
+    }
+}
+
+fn activity_icon(kind: &str) -> &'static str {
+    match kind {
+        "uploaded" => icons::CLOUD_UPLOAD,
+        "downloaded" => icons::CLOUD_DOWNLOAD,
+        "moved" => icons::DRIVE_FILE_MOVE,
+        "folder_created" => icons::CREATE_NEW_FOLDER,
+        "trashed_on_drive" | "recycled_locally" => icons::DELETE,
+        "conflict" => icons::DIFFERENCE,
+        "failed" => icons::ERROR,
+        _ => icons::PAUSE_CIRCLE,
+    }
+}
+
+fn activity_text(kind: &str) -> &'static str {
+    match kind {
+        "uploaded" => "Uploaded",
+        "downloaded" => "Downloaded",
+        "moved" => "Moved",
+        "folder_created" => "Folder created",
+        "trashed_on_drive" => "Moved to Drive trash",
+        "recycled_locally" => "Moved to the recycle folder",
+        "conflict" => "Conflict",
+        "failed" => "Failed",
+        "paused" => "Paused",
+        "waiting_for_confirmation" => "Waiting for confirmation",
+        _ => "",
+    }
+}
+
+#[component]
+pub fn ActivityRow(item: ActivityView, show_folder: bool) -> impl IntoView {
+    let title = match &item.path {
+        Some(p) => p.clone(),
+        None => activity_text(&item.kind).to_string(),
+    };
+    let mut sub = vec![activity_text(&item.kind).to_string()];
+    if show_folder && !item.folder_name.is_empty() {
+        sub.push(item.folder_name.clone());
+    }
+    if let Some(d) = &item.detail {
+        sub.push(d.clone());
+    }
+    view! {
+        <div class="row activity" class:failed=item.kind == "failed">
+            {icon(activity_icon(&item.kind))}
+            <div class="row-main">
+                <span>{title}</span>
+                <span class="quiet">{sub.join(" · ")}</span>
+            </div>
+            <span class="quiet time" title=api::when(item.time)>{api::ago(item.time)}</span>
+        </div>
+    }
+}
+
+#[component]
+pub fn ActivityPage() -> impl IntoView {
+    let c = ctx();
+    let items: RwSignal<Vec<ActivityView>> = RwSignal::new(vec![]);
+    let filter = RwSignal::new(String::new());
+    let only_problems = RwSignal::new(false);
+    Effect::new(move |_| {
+        c.tick.get();
+        spawn_local(async move {
+            if let Ok(list) = api::invoke::<_, Vec<ActivityView>>(cmd::ACTIVITY, &ActivityArgs { folder_id: None, limit: 500 }).await {
+                items.set(list);
+            }
+        });
+    });
+    view! {
+        <section class="page">
+            <header class="page-header">
+                <h1>"Activity"</h1>
+                <div class="actions">
+                    <label class="switch-row compact">
+                        <input type="checkbox" prop:checked=move || only_problems.get() on:change=move |ev| only_problems.set(event_target_checked(&ev)) />
+                        <span>"Only problems"</span>
+                    </label>
+                </div>
+            </header>
+            <input class="field" placeholder="Search" prop:value=move || filter.get() on:input=move |ev| filter.set(event_target_value(&ev)) />
+            {move || {
+                let f = filter.get().to_lowercase();
+                let problems = only_problems.get();
+                let list: Vec<ActivityView> = items
+                    .get()
+                    .into_iter()
+                    .filter(|a| !problems || matches!(a.kind.as_str(), "failed" | "conflict" | "paused" | "waiting_for_confirmation"))
+                    .filter(|a| {
+                        f.is_empty()
+                            || a.path.as_deref().unwrap_or("").to_lowercase().contains(&f)
+                            || a.folder_name.to_lowercase().contains(&f)
+                            || a.detail.as_deref().unwrap_or("").to_lowercase().contains(&f)
+                    })
+                    .collect();
+                if list.is_empty() {
+                    view! {
+                        <div class="empty">
+                            <span class="cookie">{icon(icons::HISTORY)}</span>
+                            <p>"Nothing here yet."</p>
+                        </div>
+                    }
+                        .into_any()
+                } else {
+                    view! { <div class="group">{list.into_iter().map(|a| view! { <ActivityRow item=a show_folder=true /> }).collect_view()}</div> }
+                        .into_any()
+                }
+            }}
+        </section>
+    }
+}
+
+#[component]
+pub fn SettingsPage() -> impl IntoView {
+    let c = ctx();
+    let edit = move |change: Box<dyn FnOnce(&mut SettingsView)>| {
+        let Some(mut s) = c.state.get_untracked().map(|s| s.settings) else { return };
+        change(&mut s);
+        c.state.update(|st| {
+            if let Some(st) = st {
+                st.settings = s.clone();
+            }
+        });
+        c.act(async move { api::invoke(cmd::UPDATE_SETTINGS, &s).await });
+    };
+    let s = move || c.state.get().map(|s| s.settings).unwrap_or_default();
+    let switch = move |label: &'static str, hint: &'static str, get: fn(&SettingsView) -> bool, set: fn(&mut SettingsView, bool)| {
+        view! {
+            <label class="row switch">
+                <span class="row-main">
+                    <span>{label}</span>
+                    <span class="quiet">{hint}</span>
+                </span>
+                <input
+                    type="checkbox"
+                    class="toggle"
+                    prop:checked=move || get(&s())
+                    on:change=move |ev| {
+                        let v = event_target_checked(&ev);
+                        edit(Box::new(move |s| set(s, v)));
+                    }
+                />
+            </label>
+        }
+    };
+    let confirm_sign_out = RwSignal::new(false);
+    view! {
+        <section class="page settings">
+            <header class="page-header">
+                <h1>"Settings"</h1>
+            </header>
+
+            <h3 class="section">"Account"</h3>
+            <div class="group">
+                <div class="row">
+                    {icon(icons::ACCOUNT_CIRCLE)}
+                    <span class="row-main">
+                        <span>{move || c.state.get().and_then(|s| s.email).unwrap_or_default()}</span>
+                        <span class="quiet">"Google Drive, drive.file access: only files Drive Sync creates"</span>
+                    </span>
+                    {move || {
+                        if confirm_sign_out.get() {
+                            view! {
+                                <button class="danger-button" on:click=move |_| c.act(async { api::invoke0(cmd::SIGN_OUT).await })>
+                                    "Sign out and stop syncing"
+                                </button>
+                            }
+                                .into_any()
+                        } else {
+                            view! { <button class="tonal-button" on:click=move |_| confirm_sign_out.set(true)>"Sign out…"</button> }.into_any()
+                        }
+                    }}
+                </div>
+            </div>
+
+            <h3 class="section">"Syncing"</h3>
+            <div class="group">
+                <div class="row">
+                    <span class="row-main">
+                        <span>"Check every folder every"</span>
+                        <span class="quiet">"Changes on this computer sync within seconds; this catches changes made on other devices"</span>
+                    </span>
+                    <select on:change=move |ev| {
+                        let v: u32 = event_target_value(&ev).parse().unwrap_or(15);
+                        edit(Box::new(move |s| s.sync_interval_minutes = v));
+                    }>
+                        {[5u32, 15, 30, 60, 180, 720, 1440]
+                            .into_iter()
+                            .map(|m| {
+                                let label = if m < 60 { format!("{m} minutes") } else if m == 60 { "hour".into() } else { format!("{} hours", m / 60) };
+                                view! { <option value=m.to_string() selected=move || s().sync_interval_minutes == m>{label}</option> }
+                            })
+                            .collect_view()}
+                    </select>
+                </div>
+                <Show when=move || s().metered_supported>
+                    {switch("Pause on metered connections", "Mobile hotspots and capped networks. \"Sync now\" still works.", |s| s.pause_on_metered, |s, v| s.pause_on_metered = v)}
+                </Show>
+                <div class="row">
+                    <span class="row-main">
+                        <span>"Device name"</span>
+                        <span class="quiet">"Used in the names of conflict copies"</span>
+                    </span>
+                    <input
+                        class="field inline"
+                        placeholder=move || s().device_name_default
+                        prop:value=move || s().device_name
+                        on:change=move |ev| {
+                            let v = event_target_value(&ev);
+                            edit(Box::new(move |s| s.device_name = v));
+                        }
+                    />
+                </div>
+            </div>
+
+            <h3 class="section">"This computer"</h3>
+            <div class="group">
+                {switch("Start Drive Sync when you log in", "Starts in the tray, without a window", |s| s.start_on_login, |s, v| s.start_on_login = v)}
+                {switch("Keep syncing when the window is closed", "Drive Sync stays in the tray; quit it from the tray menu", |s| s.keep_running_when_closed, |s, v| s.keep_running_when_closed = v)}
+                {switch("Notifications", "Only when a folder needs you, or files changed on both sides", |s| s.notifications, |s, v| s.notifications = v)}
+            </div>
+
+            <h3 class="section">"Appearance"</h3>
+            <div class="group">
+                <div class="row">
+                    <span class="row-main">"Theme"</span>
+                    <div class="segmented">
+                        {[(ThemeChoice::System, "System"), (ThemeChoice::Light, "Light"), (ThemeChoice::Dark, "Dark")]
+                            .into_iter()
+                            .map(|(t, label)| {
+                                view! {
+                                    <button class:active=move || s().theme == t on:click=move |_| edit(Box::new(move |s| s.theme = t))>
+                                        {label}
+                                    </button>
+                                }
+                            })
+                            .collect_view()}
+                    </div>
+                </div>
+                <div class="row">
+                    <span class="row-main">"Accent"</span>
+                    <div class="swatches">
+                        {ACCENTS
+                            .into_iter()
+                            .map(|(color, name)| {
+                                view! {
+                                    <button
+                                        class="swatch"
+                                        class:active=move || s().accent == color
+                                        title=name
+                                        aria-label=name
+                                        style=format!("background:#{color:06x}")
+                                        on:click=move |_| edit(Box::new(move |s| s.accent = color))
+                                    ></button>
+                                }
+                            })
+                            .collect_view()}
+                    </div>
+                </div>
+                {switch("Pure black in dark mode", "For OLED screens", |s| s.pure_black, |s, v| s.pure_black = v)}
+            </div>
+
+            <h3 class="section">"Logs"</h3>
+            <div class="group">
+                <div class="row">
+                    <span class="row-main">
+                        <span>"Keep activity for"</span>
+                    </span>
+                    <select on:change=move |ev| {
+                        let v: u32 = event_target_value(&ev).parse().unwrap_or(30);
+                        edit(Box::new(move |s| s.log_retention_days = v));
+                    }>
+                        {[7u32, 30, 90, 365]
+                            .into_iter()
+                            .map(|d| view! { <option value=d.to_string() selected=move || s().log_retention_days == d>{format!("{d} days")}</option> })
+                            .collect_view()}
+                    </select>
+                </div>
+                <button class="row link" on:click=move |_| c.act(async { api::invoke0(cmd::EXPORT_LOGS).await })>
+                    {icon(icons::BUG_REPORT)}
+                    <span class="row-main">
+                        <span>"Open the logs folder"</span>
+                        <span class="quiet">"For bug reports. Logs never contain file contents or passwords."</span>
+                    </span>
+                    {icon(icons::CHEVRON_RIGHT)}
+                </button>
+            </div>
+
+            <h3 class="section">"About"</h3>
+            <div class="group">
+                <div class="row">
+                    <img src="logo.svg" alt="" width="32" height="32" />
+                    <span class="row-main">
+                        <span>{move || format!("Drive Sync {}", c.state.get().map(|s| s.version).unwrap_or_default())}</span>
+                        <span class="quiet">"Open source. No ads, no tracking, no server in the middle."</span>
+                    </span>
+                </div>
+                <div class="row">
+                    <span class="row-main">
+                        <span>"Data folder"</span>
+                        <span class="quiet">{move || c.state.get().map(|s| s.data_folder).unwrap_or_default()}</span>
+                    </span>
+                </div>
+                <div class="row">
+                    <span class="row-main quiet">"Fonts: Google Sans Flex (SIL OFL 1.1). Icons: Material Symbols (Apache 2.0)."</span>
+                </div>
+            </div>
+        </section>
+    }
+}

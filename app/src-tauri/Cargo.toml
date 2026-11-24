@@ -1,0 +1,36 @@
+[package]
+name = "drive-sync"
+description = "Drive Sync for desktop: two-way sync between folders on this computer and Google Drive."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "drive-sync"
+
+[[bin]]
+name = "drive-sync"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+drivesync-core = { path = "../../crates/drivesync-core" }
+drivesync-db = { path = "../../crates/drivesync-db" }
+drivesync-ipc = { path = "../../crates/drivesync-ipc" }
+drivesync-platform = { path = "../../crates/drivesync-platform" }
+drivesync-service = { path = "../../crates/drivesync-service" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-window-state = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+
+[lints]
+workspace = true

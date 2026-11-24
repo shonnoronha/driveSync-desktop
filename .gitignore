@@ -24,3 +24,6 @@ scratch/
 *.iml
 .vscode/
 .DS_Store
+
+# UI build output
+app/ui/target/
