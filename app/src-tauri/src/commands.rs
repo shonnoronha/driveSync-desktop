@@ -484,6 +484,23 @@ pub async fn export_logs(
     .await
 }
 
+/// The Google account's storage, asked of Drive at most every 5 minutes.
+#[tauri::command]
+pub async fn storage(shell: State<'_, Shell>) -> Res<StorageView> {
+    let app = shell.app.clone();
+    blocking(move || {
+        let q = app
+            .storage(Duration::from_secs(300))
+            .map_err(|e| e.message)?;
+        Ok(StorageView {
+            used: q.usage,
+            limit: q.limit,
+            trash: q.usage_in_drive_trash,
+        })
+    })
+    .await
+}
+
 #[tauri::command]
 pub fn take_page(shell: State<'_, Shell>) -> Option<String> {
     shell.pending_page.lock().unwrap().take()

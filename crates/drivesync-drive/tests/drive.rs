@@ -77,6 +77,30 @@ fn list_all_follows_pagination() {
 }
 
 #[test]
+fn storage_quota_reads_drive_string_numbers_and_unlimited_accounts() {
+    let r = rig();
+    let id = r.drive.add_file("root", "a.bin", "12345");
+    r.drive.add_file("root", "b.bin", "123");
+    r.drive.set_trashed(&id, true);
+    r.drive.set_quota(Some(1_000), 100);
+    let q = r.client.storage_quota().unwrap();
+    assert_eq!(
+        q,
+        StorageQuota {
+            usage: 108,
+            limit: Some(1_000),
+            usage_in_drive_trash: 5,
+        }
+    );
+    assert!((q.fraction_used() - 0.108).abs() < 1e-9);
+
+    r.drive.set_quota(None, 0);
+    let unlimited = r.client.storage_quota().unwrap();
+    assert_eq!(unlimited.limit, None);
+    assert_eq!(unlimited.fraction_used(), 0.0);
+}
+
+#[test]
 fn get_or_none_maps_404_to_none() {
     let r = rig();
     assert_eq!(r.client.get_or_none("missing").unwrap(), None);

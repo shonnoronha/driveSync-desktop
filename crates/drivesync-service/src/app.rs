@@ -13,6 +13,7 @@ use drivesync_core::*;
 use drivesync_db::*;
 use drivesync_drive::{
     AuthProvider, DriveClient, DriveRemoteStore, DriveSyncFolders, FolderStatus, PairFolder,
+    StorageQuota,
 };
 use drivesync_local::{FsLocalStore, PairWatcher, WatchError, volume_id};
 
@@ -143,6 +144,8 @@ pub struct App {
     power: Mutex<Option<Arc<dyn PowerStatus>>>,
     /// Pairs whose folder couldn't be watched because Linux's watch limit was reached.
     watch_limited: Mutex<HashSet<String>>,
+    /// The account's storage, as last asked.
+    storage: Mutex<Option<(Instant, StorageQuota)>>,
     /// Watcher paths that arrived while their pair was syncing; checked once the run ends.
     pending_changes: Mutex<HashMap<String, Vec<PathBuf>>>,
     started: Mutex<bool>,
@@ -316,6 +319,7 @@ impl App {
             network: Mutex::default(),
             power: Mutex::default(),
             watch_limited: Mutex::default(),
+            storage: Mutex::default(),
             pending_changes: Mutex::default(),
             started: Mutex::new(false),
             stopping: AtomicBool::new(false),
@@ -438,6 +442,7 @@ impl App {
             s.pause(None);
         }
         let _ = self.auth.sign_out();
+        *self.storage.lock().unwrap() = None;
         self.db.clear_all()?;
         let keep = self.settings();
         self.update_settings(|s| {
@@ -455,6 +460,21 @@ impl App {
         self.emit(&Event::AccountChanged);
         self.emit(&Event::PairsChanged);
         Ok(())
+    }
+
+    /// The Google account's storage, asked of Drive at most every `max_age`.
+    pub fn storage(&self, max_age: Duration) -> StoreResult<StorageQuota> {
+        if let Some((at, quota)) = *self.storage.lock().unwrap()
+            && at.elapsed() < max_age
+        {
+            return Ok(quota);
+        }
+        if !self.is_signed_in() {
+            return Err(StoreError::auth("Not signed in"));
+        }
+        let quota = self.client.storage_quota()?;
+        *self.storage.lock().unwrap() = Some((Instant::now(), quota));
+        Ok(quota)
     }
 
     pub fn root_id(&self) -> StoreResult<String> {

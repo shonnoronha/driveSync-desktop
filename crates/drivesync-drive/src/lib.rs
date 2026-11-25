@@ -9,7 +9,7 @@ pub mod store;
 #[cfg(feature = "testing")]
 pub mod fake;
 
-pub use client::{DriveClient, DriveFile};
+pub use client::{DriveClient, DriveFile, StorageQuota};
 pub use http::{AuthProvider, BackoffPolicy, Http, ReqwestTransport, StaticToken, Transport};
 pub use store::{DriveRemoteStore, DriveSyncFolders, FolderStatus, PairFolder};
 

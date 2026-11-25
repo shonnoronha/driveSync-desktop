@@ -703,6 +703,34 @@ fn the_overall_state_and_recent_files() {
 }
 
 #[test]
+fn storage_is_asked_of_drive_and_kept_for_a_while() {
+    let r = rig();
+    let local = mk(&r.folders, "Big");
+    std::fs::write(local.join("a.bin"), "0123456789").unwrap();
+    let pair = add(&r.app, local, None).unwrap();
+    r.app.run_pair(&pair.id, Trigger::User, &|_| {});
+    r.drive.set_quota(Some(1_000), 0);
+    let q = r.app.storage(Duration::ZERO).unwrap();
+    assert_eq!((q.usage, q.limit), (10, Some(1_000)));
+
+    r.drive.set_quota(Some(20), 0);
+    assert_eq!(
+        r.app.storage(Duration::from_secs(300)).unwrap().limit,
+        Some(1_000),
+        "kept for a while"
+    );
+    let fresh = r.app.storage(Duration::ZERO).unwrap();
+    assert_eq!(fresh.limit, Some(20));
+    assert!(fresh.fraction_used() > 0.49);
+
+    r.app.sign_out().unwrap();
+    assert!(
+        r.app.storage(Duration::from_secs(300)).is_err(),
+        "forgotten on sign-out"
+    );
+}
+
+#[test]
 fn closing_the_window_says_once_that_syncing_goes_on() {
     let r = rig();
     let notices = Arc::new(Notices::default());

@@ -41,6 +41,42 @@ pub struct DriveFile {
     pub app_properties: BTreeMap<String, String>,
 }
 
+/// The account's storage, shared by Drive, Gmail and Photos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StorageQuota {
+    /// Bytes used across the account.
+    pub usage: u64,
+    /// `None` for unlimited storage.
+    pub limit: Option<u64>,
+    /// Bytes in Drive's trash (freed by emptying it).
+    pub usage_in_drive_trash: u64,
+}
+
+impl StorageQuota {
+    /// Used share of the limit, 0.0 to 1.0 (0.0 when unlimited).
+    pub fn fraction_used(&self) -> f64 {
+        match self.limit {
+            Some(limit) if limit > 0 => (self.usage as f64 / limit as f64).min(1.0),
+            _ => 0.0,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct About {
+    storage_quota: AboutQuota,
+}
+
+/// Drive sends these int64 values as strings.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AboutQuota {
+    limit: Option<String>,
+    usage: Option<String>,
+    usage_in_drive_trash: Option<String>,
+}
+
 impl DriveFile {
     pub fn is_folder(&self) -> bool {
         self.mime_type == FOLDER_MIME_TYPE
@@ -183,6 +219,20 @@ impl DriveClient {
                 return Ok(files);
             }
         }
+    }
+
+    /// The account's storage use and limit (`about.get`, allowed with any Drive scope).
+    pub fn storage_quota(&self) -> StoreResult<StorageQuota> {
+        let request = Request::new(Method::Get, format!("{}/drive/v3/about", self.base_url))
+            .query("fields", "storageQuota(limit,usage,usageInDriveTrash)");
+        let about: About = Self::parse("storage", self.http.send(&request, None)?)?;
+        let number = |v: Option<String>| v.and_then(|v| v.parse::<u64>().ok());
+        let q = about.storage_quota;
+        Ok(StorageQuota {
+            usage: number(q.usage).unwrap_or(0),
+            limit: number(q.limit),
+            usage_in_drive_trash: number(q.usage_in_drive_trash).unwrap_or(0),
+        })
     }
 
     /// The file, or `None` when Drive says it does not exist (or this app cannot see it).

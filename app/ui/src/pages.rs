@@ -325,6 +325,109 @@ pub fn ActivityPage() -> impl IntoView {
     }
 }
 
+fn open_url(url: &'static str) {
+    ctx().act(async move {
+        api::invoke(
+            cmd::OPEN_URL,
+            &UrlArgs {
+                url: url.to_string(),
+            },
+        )
+        .await
+    });
+}
+
+/// The account's storage, asked of the shell (which asks Drive at most every few minutes).
+fn load_storage(into: RwSignal<Option<Result<StorageView, String>>>) {
+    spawn_local(async move {
+        into.set(Some(api::invoke0::<StorageView>(cmd::STORAGE).await));
+    });
+}
+
+/// "12 GB of 15 GB used · 1.2 GB in Drive's trash"
+fn storage_text(s: &StorageView) -> String {
+    let mut text = match s.limit {
+        Some(limit) => format!("{} of {} used", format_size(s.used), format_size(limit)),
+        None => format!("{} used, no limit", format_size(s.used)),
+    };
+    if s.trash > 0 {
+        text.push_str(&format!(" · {} in Drive's trash", format_size(s.trash)));
+    }
+    text
+}
+
+/// Settings: how full the Google account's storage is.
+#[component]
+fn StorageRow() -> impl IntoView {
+    let storage = RwSignal::new(None);
+    load_storage(storage);
+    view! {
+        <div class="row">
+            {icon(icons::CLOUD_DONE)}
+            <span class="row-main">
+                <span>"Google storage"</span>
+                {move || match storage.get() {
+                    None => view! { <span class="quiet">"Checking…"</span> }.into_any(),
+                    Some(Err(_)) => view! { <span class="quiet">"Can't check right now"</span> }.into_any(),
+                    Some(Ok(s)) => {
+                        let full = s.nearly_full();
+                        view! {
+                            <span class="quiet">{storage_text(&s)}</span>
+                            {s.limit.map(|_| view! {
+                                <span class="progress meter" class:warn=full>
+                                    <span style=format!("width:{:.1}%", s.fraction() * 100.0)></span>
+                                </span>
+                            })}
+                            {full.then(|| view! {
+                                <span class="warn-text">"Almost full. Syncing stops when the storage is full; emptying Drive's trash frees space."</span>
+                            })}
+                        }
+                            .into_any()
+                    }
+                }}
+            </span>
+            <div class="actions">
+                {move || {
+                    storage
+                        .get()
+                        .and_then(|s| s.ok())
+                        .filter(|s| s.trash > 0)
+                        .map(|_| view! { <button class="text-button" on:click=|_| open_url(DRIVE_TRASH_URL)>"Drive's trash"</button> })
+                }}
+                <button class="text-button" on:click=|_| open_url(MANAGE_STORAGE_URL)>"Manage"</button>
+            </div>
+        </div>
+    }
+}
+
+/// Folders: a warning while the Google storage is nearly full (syncing stops when it is full).
+#[component]
+pub fn StorageWarning() -> impl IntoView {
+    let storage = RwSignal::new(None);
+    load_storage(storage);
+    move || {
+        storage
+            .get()
+            .and_then(|s| s.ok())
+            .filter(|s| s.nearly_full())
+            .map(|s| {
+                view! {
+                    <div class="banner warn">
+                        {icon(icons::WARNING)}
+                        <div>
+                            <strong>"Your Google storage is almost full"</strong>
+                            <p>{format!("{}. When it is full, nothing more can be uploaded.", storage_text(&s))}</p>
+                            <div class="actions">
+                                <button class="tonal-button" on:click=|_| open_url(DRIVE_TRASH_URL)>"Open Drive's trash"</button>
+                                <button class="text-button" on:click=|_| open_url(MANAGE_STORAGE_URL)>"Manage storage"</button>
+                            </div>
+                        </div>
+                    </div>
+                }
+            })
+    }
+}
+
 #[component]
 pub fn SettingsPage() -> impl IntoView {
     let c = ctx();
@@ -392,6 +495,7 @@ pub fn SettingsPage() -> impl IntoView {
                         }
                     }}
                 </div>
+                <StorageRow />
             </div>
 
             <h3 class="section">"Syncing"</h3>

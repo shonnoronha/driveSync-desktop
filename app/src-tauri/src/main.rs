@@ -173,6 +173,7 @@ fn main() {
             commands::open_logs,
             commands::folder_summary,
             commands::take_page,
+            commands::storage,
             commands::quit,
         ])
         .setup(move |tauri_app| {

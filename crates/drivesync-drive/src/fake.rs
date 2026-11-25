@@ -53,6 +53,9 @@ struct State {
     faults: Vec<Injected>,
     page_size: usize,
     requests: Vec<(Method, String)>,
+    /// The account's storage limit (`None`: unlimited) and what other Google apps use of it.
+    quota_limit: Option<u64>,
+    other_usage: u64,
 }
 
 pub struct FakeDrive {
@@ -114,8 +117,17 @@ impl FakeDrive {
                 faults: vec![],
                 page_size: 1000,
                 requests: vec![],
+                quota_limit: Some(15_000_000_000),
+                other_usage: 0,
             }),
         }
+    }
+
+    /// The storage limit (`None`: unlimited) and bytes used outside Drive (Gmail, Photos).
+    pub fn set_quota(&self, limit: Option<u64>, other_usage: u64) {
+        let mut s = self.state.lock().unwrap();
+        s.quota_limit = limit;
+        s.other_usage = other_usage;
     }
 
     /// Splits listings into pages of this size, to exercise pagination.
@@ -458,6 +470,26 @@ impl Transport for FakeDrive {
 
         if let Some(session) = path.strip_prefix("/upload-session/") {
             return Ok(s.session_request(session, request));
+        }
+        if path == "/drive/v3/about" {
+            let (mut usage, mut trash) = (s.other_usage, 0u64);
+            for n in s.nodes.values() {
+                usage += n.bytes.len() as u64;
+                if n.file.trashed {
+                    trash += n.bytes.len() as u64;
+                }
+            }
+            let mut quota = serde_json::json!({
+                "usage": usage.to_string(),
+                "usageInDriveTrash": trash.to_string(),
+            });
+            if let Some(limit) = s.quota_limit {
+                quota["limit"] = serde_json::json!(limit.to_string());
+            }
+            return Ok(reply_json(
+                200,
+                &serde_json::json!({ "storageQuota": quota }),
+            ));
         }
         if path == "/drive/v3/files" {
             return Ok(match request.method {

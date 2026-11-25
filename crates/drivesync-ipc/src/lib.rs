@@ -47,6 +47,7 @@ pub mod cmd {
     pub const FOLDER_SUMMARY: &str = "folder_summary";
     /// The page a new window should open on (a notification was clicked while no window was open), once.
     pub const TAKE_PAGE: &str = "take_page";
+    pub const STORAGE: &str = "storage";
     pub const QUIT: &str = "quit";
 }
 
@@ -339,6 +340,34 @@ pub struct FolderSummaryView {
     pub complete: bool,
 }
 
+/// The Google account's storage (shared by Drive, Gmail and Photos).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StorageView {
+    pub used: u64,
+    /// `None` for unlimited storage.
+    pub limit: Option<u64>,
+    /// Bytes in Drive's trash.
+    pub trash: u64,
+}
+
+impl StorageView {
+    /// Used share of the limit, 0.0 to 1.0 (0.0 when unlimited).
+    pub fn fraction(&self) -> f64 {
+        match self.limit {
+            Some(limit) if limit > 0 => (self.used as f64 / limit as f64).min(1.0),
+            _ => 0.0,
+        }
+    }
+
+    /// 95 % or more used: syncing stops soon.
+    pub fn nearly_full(&self) -> bool {
+        self.fraction() >= 0.95
+    }
+}
+
+pub const DRIVE_TRASH_URL: &str = "https://drive.google.com/drive/trash";
+pub const MANAGE_STORAGE_URL: &str = "https://one.google.com/storage";
+
 /// "1.4 GB", "820 KB", "12 bytes" (decimal units, like file managers on Linux).
 pub fn format_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["KB", "MB", "GB", "TB", "PB"];
@@ -411,5 +440,19 @@ mod tests {
         assert_eq!(format_count(999), "999");
         assert_eq!(format_count(1_234), "1,234");
         assert_eq!(format_count(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn storage_is_nearly_full_from_95_percent_and_never_when_unlimited() {
+        let at = |used, limit| StorageView {
+            used,
+            limit,
+            trash: 0,
+        };
+        assert!(!at(94, Some(100)).nearly_full());
+        assert!(at(95, Some(100)).nearly_full());
+        assert!(at(200, Some(100)).nearly_full());
+        assert!(!at(u64::MAX, None).nearly_full());
+        assert_eq!(at(5, Some(0)).fraction(), 0.0);
     }
 }

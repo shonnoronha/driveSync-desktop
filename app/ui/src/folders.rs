@@ -160,6 +160,7 @@ pub fn FoldersPage() -> impl IntoView {
                         </button>
                     </div>
                 </header>
+                <crate::pages::StorageWarning />
                 {move || {
                     let list = folders();
                     if list.is_empty() {
