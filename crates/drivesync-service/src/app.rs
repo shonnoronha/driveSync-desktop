@@ -751,6 +751,12 @@ impl App {
         self.emit(&Event::PausedChanged);
     }
 
+    /// When every folder is next fully checked; `None` before starting and while paused.
+    pub fn next_check(&self) -> Option<SystemTime> {
+        let s = self.scheduler.get()?;
+        (!s.is_paused()).then(|| s.next_periodic())
+    }
+
     /// When a timed pause ends; `None` when not paused, or paused until resumed.
     pub fn paused_until(&self) -> Option<SystemTime> {
         self.scheduler.get().and_then(|s| s.paused_until())

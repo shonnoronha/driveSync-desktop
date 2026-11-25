@@ -172,6 +172,8 @@ pub struct AppState {
     pub waiting: Option<String>,
     /// The desktop's light/dark preference, for the "System" theme where the web view can't see it.
     pub system_dark: Option<bool>,
+    /// When every folder is next fully checked (ms since the epoch); `None` while paused.
+    pub next_check_at: Option<i64>,
     pub folders: Vec<FolderView>,
     pub pending_conflicts: usize,
     pub settings: SettingsView,

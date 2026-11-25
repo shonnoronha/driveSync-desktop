@@ -68,6 +68,10 @@ pub fn state(shell: &Shell) -> AppState {
             .to_string()
         }),
         system_dark: *shell.system_dark.lock().unwrap(),
+        next_check_at: app
+            .next_check()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64),
         pending_conflicts: folders.iter().map(|f| f.pending_conflicts).sum(),
         folders,
         settings: views::settings(&settings),

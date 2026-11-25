@@ -117,6 +117,16 @@ pub fn clock(ms: i64) -> String {
         .unwrap_or_default()
 }
 
+/// "in under a minute", "in 12 min", or "at 15:30" for a time ahead.
+pub fn until(ms: i64) -> String {
+    let left = (ms - now_ms()).max(0) / 1000;
+    match left {
+        0..=59 => "in under a minute".into(),
+        60..=3599 => format!("in {} min", left / 60),
+        _ => format!("at {}", clock(ms)),
+    }
+}
+
 pub fn when(ms: i64) -> String {
     let d = js_sys::Date::new(&JsValue::from_f64(ms as f64));
     let opts = js_sys::Object::new();

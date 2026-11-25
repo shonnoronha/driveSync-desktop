@@ -209,6 +209,13 @@ impl Scheduler {
             .filter(|t| *t > SystemTime::now())
     }
 
+    /// When the next full check of every pair is due (the periodic safety net behind the watcher).
+    pub fn next_periodic(&self) -> SystemTime {
+        let last = self.state.lock().unwrap().last_periodic;
+        let left = (last + self.host.interval()).saturating_duration_since(Instant::now());
+        SystemTime::now() + left
+    }
+
     /// Starts no new run until [`Scheduler::release`]; runs already going are left to the caller to cancel.
     pub fn hold(&self) {
         self.state.lock().unwrap().held = true;

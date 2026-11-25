@@ -443,6 +443,31 @@ fn Attention(folder: FolderView) -> impl IntoView {
     }
 }
 
+/// "1,234 files in 56 folders", from the folder's synced paths.
+fn synced_text(detail: RwSignal<Option<FolderDetail>>) -> String {
+    let Some(d) = detail.get() else {
+        return "…".into();
+    };
+    let synced = d.files.iter().filter(|f| f.state != "skipped");
+    let (folders, files): (Vec<_>, Vec<_>) = synced.partition(|f| f.is_folder);
+    let plural = |n: usize, one: &str, many: &str| {
+        format!(
+            "{} {}",
+            format_count(n as u64),
+            if n == 1 { one } else { many }
+        )
+    };
+    if folders.is_empty() {
+        plural(files.len(), "file", "files")
+    } else {
+        format!(
+            "{} in {}",
+            plural(files.len(), "file", "files"),
+            plural(folders.len(), "folder", "folders")
+        )
+    }
+}
+
 #[component]
 fn Overview(id: String, detail: RwSignal<Option<FolderDetail>>) -> impl IntoView {
     let c = ctx();
@@ -478,6 +503,24 @@ fn Overview(id: String, detail: RwSignal<Option<FolderDetail>>) -> impl IntoView
                             <div class="row">
                                 <span class="row-label">"Direction"</span>
                                 <span>{direction_text(folder.settings.direction)}</span>
+                            </div>
+                            <div class="row">
+                                <span class="row-label">"Synced"</span>
+                                <span>{move || synced_text(detail)}</span>
+                            </div>
+                            <div class="row">
+                                <span class="row-label">"Next full check"</span>
+                                <span>
+                                    {if !folder.enabled {
+                                        "Not while this folder is paused".to_string()
+                                    } else {
+                                        c.state
+                                            .get_untracked()
+                                            .and_then(|s| s.next_check_at)
+                                            .map(api::until)
+                                            .unwrap_or_else(|| "When syncing resumes".into())
+                                    }}
+                                </span>
                             </div>
                             <div class="row">
                                 <span class="row-label">"Watching for changes"</span>

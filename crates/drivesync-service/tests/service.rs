@@ -168,6 +168,18 @@ fn a_timed_pause_ends_by_itself() {
 }
 
 #[test]
+fn the_next_periodic_check_is_one_interval_after_the_last() {
+    let h = host(&["a"], 10);
+    let s = Scheduler::new(h.clone(), config(1));
+    let next = s.next_periodic();
+    let left = next.duration_since(SystemTime::now()).unwrap();
+    assert!(
+        left > Duration::from_secs(3590) && left <= Duration::from_secs(3600),
+        "{left:?}"
+    );
+}
+
+#[test]
 fn transient_failures_are_retried_with_backoff() {
     let h = host(&["a"], 10);
     h.results
@@ -688,9 +700,13 @@ fn the_overall_state_and_recent_files() {
     r.app.run_pair(&pair.id, Trigger::User, &|_| {});
     assert_eq!(r.app.overall(), Overall::NeedsAttention { folders: 1 });
 
+    assert_eq!(r.app.next_check(), None, "not started yet");
     r.app.start();
+    let next = r.app.next_check().expect("started");
+    assert!(next > SystemTime::now() && next <= SystemTime::now() + Duration::from_secs(15 * 60));
     r.app.pause_all(Some(Duration::from_secs(3600)));
     assert_eq!(r.app.overall(), Overall::Paused);
+    assert_eq!(r.app.next_check(), None, "nothing is checked while paused");
     let until = r.app.paused_until().expect("a timed pause has an end");
     let left = until.duration_since(SystemTime::now()).unwrap();
     assert!(left > Duration::from_secs(3590) && left <= Duration::from_secs(3600));
