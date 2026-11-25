@@ -23,7 +23,7 @@ Kotlin, the engine is now ported to Rust and kept identical to the phone's throu
 | D7 storage | Done: `drivesync-db` (SQLite, settings, app folders) |
 | D8 service | Done: `drivesync-service` (runner, scheduler, watchers, notifications on change) |
 | D9 shell + platform | Done: the shell compiles and passes clippy; network-back and sleep/resume handling (NetworkManager, logind), drop a folder on the window, Ctrl+Q, log export; tray status dot, pause choices with the end time, recent files in the tray, waiting on a low battery (UPower), the desktop's dark mode (portal), the inotify watch-limit hint, a one-time "still syncing" notice |
-| D10 UI | Done (`app/ui`, Leptos); builds with trunk. Files tab: sort, problems filter, show or open each file in Drive; conflicts show both versions; "Add folder" shows the folder's size first |
+| D10 UI | Done (`app/ui`, Leptos); builds with trunk. Files tab: sort, problems filter, show or open each file in Drive; conflicts show both versions; "Add folder" shows the folder's size first; clicking a notification opens its folder; Google storage meter and a nearly-full warning; where deleted files went; synced counts and the next full check; Activity filtered by folder and grouped by day; the window reopens where it was |
 | D11 packaging | deb and rpm build locally (`cargo tauri build`); the AppImage step needs the bundler's linuxdeploy download |
 | D12–D14 | Not started |
 

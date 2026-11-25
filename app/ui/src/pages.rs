@@ -400,10 +400,15 @@ fn load_storage(into: RwSignal<Option<Result<StorageView, String>>>) {
     });
 }
 
-/// "12 GB of 15 GB used · 1.2 GB in Drive's trash"
+/// "97% of 15 GB used · 1.2 GB in Drive's trash"
 fn storage_text(s: &StorageView) -> String {
     let mut text = match s.limit {
-        Some(limit) => format!("{} of {} used", format_size(s.used), format_size(limit)),
+        // A share, not "15 GB of 15 GB": sizes are rounded, and the share is what matters here.
+        Some(limit) => format!(
+            "{}% of {} used",
+            (s.fraction() * 100.0).floor() as u32,
+            format_size(limit)
+        ),
         None => format!("{} used, no limit", format_size(s.used)),
     };
     if s.trash > 0 {
