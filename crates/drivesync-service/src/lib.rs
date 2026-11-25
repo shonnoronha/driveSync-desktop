@@ -2,6 +2,7 @@
 //! that wires everything together ([`app`]).
 
 pub mod app;
+pub mod diagnostics;
 pub mod runner;
 pub mod scheduler;
 

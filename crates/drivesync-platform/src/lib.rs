@@ -1,5 +1,7 @@
 //! OS integration that the desktop shell's plugins don't cover, behind the service's small traits:
-//! - [`network::SystemNetwork`]: metered connections (NetworkManager over D-Bus on Linux);
+//! - [`network::SystemNetwork`]: metered connections, and [`network::watch`] for the network coming back
+//!   (NetworkManager over D-Bus on Linux);
+//! - [`power::watch_sleep`]: suspend and resume (logind on Linux);
 //! - [`notify::DesktopNotifier`]: desktop notifications (the freedesktop service on Linux);
 //! - [`open_url`], [`reveal`]: the browser and the file manager.
 
@@ -46,6 +48,54 @@ pub mod network {
         }
     }
 
+    /// NetworkManager's "connected with full internet access" state.
+    #[cfg(target_os = "linux")]
+    const NM_CONNECTED_GLOBAL: u32 = 70;
+
+    /// Calls `on_change(online)` from a background thread whenever the OS's network state flips between online
+    /// and offline. Does nothing where the OS can't tell (the periodic check still catches up).
+    pub fn watch(on_change: impl Fn(bool) + Send + 'static) {
+        #[cfg(target_os = "linux")]
+        {
+            let spawned = std::thread::Builder::new()
+                .name("network-watch".into())
+                .spawn(move || {
+                    if let Err(e) = watch_linux(&on_change) {
+                        tracing::info!("network changes unavailable: {e}");
+                    }
+                });
+            if let Err(e) = spawned {
+                tracing::warn!("network watch: {e}");
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        drop(on_change);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn watch_linux(on_change: &dyn Fn(bool)) -> zbus::Result<()> {
+        let conn = zbus::blocking::Connection::system()?;
+        let proxy = zbus::blocking::Proxy::new(
+            &conn,
+            "org.freedesktop.NetworkManager",
+            "/org/freedesktop/NetworkManager",
+            "org.freedesktop.NetworkManager",
+        )?;
+        let signals = proxy.receive_signal("StateChanged")?;
+        let mut online = proxy.get_property::<u32>("State")? >= NM_CONNECTED_GLOBAL;
+        for msg in signals {
+            let Ok(state) = msg.body().deserialize::<u32>() else {
+                continue;
+            };
+            let now = state >= NM_CONNECTED_GLOBAL;
+            if now != online {
+                online = now;
+                on_change(online);
+            }
+        }
+        Ok(())
+    }
+
     impl NetworkStatus for SystemNetwork {
         fn is_metered(&self) -> bool {
             let mut cache = self.cache.lock().unwrap();
@@ -57,6 +107,72 @@ pub mod network {
             let value = Self::query().unwrap_or(false);
             *cache = Some((Instant::now(), value));
             value
+        }
+    }
+}
+
+pub mod power {
+    /// Calls `before_sleep` (from a background thread) when the computer is about to suspend, holding a short
+    /// logind "delay" lock until it returns so transfers can stop cleanly, and `after_wake` on resume. Linux only;
+    /// elsewhere the scheduler notices the clock jump after a resume.
+    pub fn watch_sleep(
+        before_sleep: impl Fn() + Send + 'static,
+        after_wake: impl Fn() + Send + 'static,
+    ) {
+        #[cfg(target_os = "linux")]
+        {
+            let spawned = std::thread::Builder::new()
+                .name("sleep-watch".into())
+                .spawn(move || {
+                    if let Err(e) = linux::run(&before_sleep, &after_wake) {
+                        tracing::info!("sleep signals unavailable: {e}");
+                    }
+                });
+            if let Err(e) = spawned {
+                tracing::warn!("sleep watch: {e}");
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        drop((before_sleep, after_wake));
+    }
+
+    #[cfg(target_os = "linux")]
+    mod linux {
+        use zbus::blocking::{Connection, Proxy};
+        use zbus::zvariant::OwnedFd;
+
+        pub fn run(before: &dyn Fn(), after: &dyn Fn()) -> zbus::Result<()> {
+            let conn = Connection::system()?;
+            let proxy = Proxy::new(
+                &conn,
+                "org.freedesktop.login1",
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+            )?;
+            // Holding the returned descriptor delays sleep (up to logind's InhibitDelayMaxSec, 5 s by default).
+            let inhibit = || -> Option<OwnedFd> {
+                proxy
+                    .call(
+                        "Inhibit",
+                        &("sleep", "Drive Sync", "Stopping file transfers", "delay"),
+                    )
+                    .map_err(|e| tracing::info!("no sleep delay lock: {e}"))
+                    .ok()
+            };
+            let mut lock = inhibit();
+            for msg in proxy.receive_signal("PrepareForSleep")? {
+                let Ok(going) = msg.body().deserialize::<bool>() else {
+                    continue;
+                };
+                if going {
+                    before();
+                    drop(lock.take()); // let the computer sleep
+                } else {
+                    after();
+                    lock = inhibit();
+                }
+            }
+            Ok(())
         }
     }
 }

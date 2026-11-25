@@ -45,20 +45,27 @@ pub fn is_noise(root: &Path, path: &Path) -> bool {
 }
 
 impl PairWatcher {
-    /// Watches `root` recursively and calls `on_change` (from a watcher thread) after `quiet` with no events.
-    /// `on_error` is called when events were lost (overflow) or a folder could not be watched: the caller should
-    /// fall back to a full scan.
+    /// Watches `root` recursively and calls `on_change` (from a watcher thread) after `quiet` with no events,
+    /// with the absolute paths that changed (noise left out, never empty). `on_error` is called when events were
+    /// lost (overflow) or a folder could not be watched: the caller should fall back to a full scan.
     pub fn start(
         root: &Path,
         quiet: Duration,
-        on_change: impl Fn() + Send + 'static,
+        on_change: impl Fn(Vec<PathBuf>) + Send + 'static,
         on_error: impl Fn(WatchError) + Send + 'static,
     ) -> Result<PairWatcher, WatchError> {
         let watched = root.to_path_buf();
         let handler = move |result: DebounceEventResult| match result {
             Ok(events) => {
-                if events.iter().any(|e| !is_noise(&watched, &e.path)) {
-                    on_change();
+                let mut paths: Vec<PathBuf> = events
+                    .into_iter()
+                    .map(|e| e.path)
+                    .filter(|p| !is_noise(&watched, p))
+                    .collect();
+                paths.sort();
+                paths.dedup();
+                if !paths.is_empty() {
+                    on_change(paths);
                 }
             }
             Err(e) => on_error(WatchError(e.to_string())),

@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -83,7 +84,10 @@ pub struct App {
     listeners: Mutex<Vec<Arc<dyn Fn(&Event) + Send + Sync>>>,
     notifier: Mutex<Option<Arc<dyn Notifier>>>,
     network: Mutex<Option<Arc<dyn NetworkStatus>>>,
+    /// Watcher paths that arrived while their pair was syncing; checked once the run ends.
+    pending_changes: Mutex<HashMap<String, Vec<PathBuf>>>,
     started: Mutex<bool>,
+    stopping: AtomicBool,
 }
 
 struct Stores {
@@ -148,6 +152,10 @@ impl Host for AppHost {
 
     fn on_finished(&self, pair_id: &str, _trigger: Trigger, _result: &RunResult) {
         if let Some(app) = self.0.upgrade() {
+            let pending = app.pending_changes.lock().unwrap().remove(pair_id);
+            if let Some(paths) = pending {
+                app.files_changed(pair_id, paths);
+            }
             app.emit(&Event::RunFinished {
                 pair_id: pair_id.to_string(),
             });
@@ -242,7 +250,9 @@ impl App {
             listeners: Mutex::default(),
             notifier: Mutex::default(),
             network: Mutex::default(),
+            pending_changes: Mutex::default(),
             started: Mutex::new(false),
+            stopping: AtomicBool::new(false),
         }))
     }
 
@@ -650,6 +660,7 @@ impl App {
             trigger == Trigger::ConfirmDeletes,
             progress,
         );
+        tracing::info!("{pair_id}: {trigger:?} run: {result:?}");
         let after = self.db.pair(pair_id).ok().flatten();
         if let (Some(before), Some(after)) = (before, after) {
             self.notify_changes(&before, &after, &result);
@@ -724,6 +735,7 @@ impl App {
 
     /// Stops cleanly: running transfers are cancelled (every action is checkpointed, so nothing is lost).
     pub fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
         self.cancel.cancel();
         self.watchers.lock().unwrap().clear();
         if let Some(s) = self.scheduler.get() {
@@ -760,9 +772,9 @@ impl App {
             let started = PairWatcher::start(
                 Path::new(&p.local_path),
                 delay,
-                move || {
+                move |paths| {
                     if let Some(app) = weak.upgrade() {
-                        app.request(&id, Trigger::FileChange);
+                        app.files_changed(&id, paths);
                     }
                 },
                 move |e| {
@@ -779,6 +791,110 @@ impl App {
                 // Missing folder or watch limit reached: the periodic check still covers it.
                 Err(e) => tracing::warn!("can't watch {}: {}", p.local_path, e.0),
             }
+        }
+    }
+
+    /// The watcher saw these paths change. Syncs unless every one of them is the app's own write.
+    pub fn files_changed(&self, pair_id: &str, paths: Vec<PathBuf>) {
+        if self.scheduler.get().is_some_and(|s| s.is_running(pair_id)) {
+            // The run's own writes land in the base only when each action commits: decide after the run.
+            self.pending_changes
+                .lock()
+                .unwrap()
+                .entry(pair_id.to_string())
+                .or_default()
+                .extend(paths);
+            return;
+        }
+        if self.is_echo(pair_id, &paths) {
+            tracing::debug!(
+                "{pair_id}: {} changes were the last sync's own",
+                paths.len()
+            );
+            return;
+        }
+        self.request(pair_id, Trigger::FileChange);
+    }
+
+    /// True when every path is as the last sync left it (rule 2's base values), so a run would find nothing
+    /// to do: the engine's own downloads, moves and deletes. Anything unknown or unreadable is a real change.
+    pub fn is_echo(&self, pair_id: &str, paths: &[PathBuf]) -> bool {
+        let Ok(Some(pair)) = self.db.pair(pair_id) else {
+            return false;
+        };
+        if !pair.has_base {
+            return false;
+        }
+        let root = Path::new(&pair.local_path);
+        let store = FsLocalStore::new(root, pair.local_volume, CancelFlag::new());
+        paths.iter().all(|abs| {
+            let Some(rel) = abs
+                .strip_prefix(root)
+                .ok()
+                .and_then(|r| r.to_str())
+                .map(|r| r.replace(std::path::MAIN_SEPARATOR, "/"))
+                .filter(|r| !r.is_empty())
+            else {
+                return false;
+            };
+            let rel = RelPath::of(&rel);
+            let (Ok(now), Ok(base)) = (store.stat(&rel), self.db.base_entry(pair_id, &rel)) else {
+                return false;
+            };
+            match (now, base) {
+                // Made and gone again before the run (an editor's swap file, say).
+                (None, None) => true,
+                (Some(n), Some(b)) if n.is_folder && b.is_folder => true,
+                (Some(n), Some(b)) => {
+                    !n.is_folder
+                        && !b.is_folder
+                        && n.size == b.local_size
+                        && n.last_modified == b.local_last_modified
+                }
+                _ => false,
+            }
+        })
+    }
+
+    // ---- Sleep and network ----
+
+    /// The computer is about to sleep: start no new run, cancel the running ones (every finished action is
+    /// checkpointed) and wait up to `grace` for them to wind down.
+    pub fn prepare_for_sleep(&self, grace: Duration) {
+        let Some(s) = self.scheduler.get() else {
+            return;
+        };
+        s.hold();
+        self.cancel.cancel();
+        let end = Instant::now() + grace;
+        while !s.running().is_empty() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        tracing::info!("going to sleep; syncing held");
+    }
+
+    /// Back from sleep: allow transfers again and catch up on every folder.
+    pub fn woke_up(&self) {
+        let Some(s) = self.scheduler.get() else {
+            return;
+        };
+        if self.stopping.load(Ordering::SeqCst) {
+            return;
+        }
+        self.cancel.reset();
+        s.release();
+        s.request_all(Trigger::Resume);
+        tracing::info!("woke up; catching up");
+    }
+
+    /// The OS says the network went up or down. Coming back starts a catch-up on every folder (failed runs
+    /// included, without waiting for their retry timer).
+    pub fn network_changed(&self, online: bool) {
+        if !online {
+            return;
+        }
+        if let Some(s) = self.scheduler.get() {
+            s.request_all(Trigger::NetworkBack);
         }
     }
 

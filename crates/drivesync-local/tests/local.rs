@@ -356,7 +356,7 @@ fn the_watcher_reports_changes_and_ignores_the_engines_own_files() {
     let _w = PairWatcher::start(
         dir.path(),
         Duration::from_millis(200),
-        move || tx.send(()).unwrap(),
+        move |paths| tx.send(paths).unwrap(),
         move |_| {
             e2.fetch_add(1, Ordering::SeqCst);
         },
@@ -372,9 +372,12 @@ fn the_watcher_reports_changes_and_ignores_the_engines_own_files() {
         "noise only"
     );
     write(&dir, "sub/new.txt", "hello");
+    let changed = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("a real change in a subfolder");
     assert!(
-        rx.recv_timeout(Duration::from_secs(5)).is_ok(),
-        "a real change in a subfolder"
+        changed.contains(&dir.path().join("sub/new.txt")),
+        "the changed path is reported: {changed:?}"
     );
     assert_eq!(errors.load(Ordering::SeqCst), 0);
 }

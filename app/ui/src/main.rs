@@ -25,6 +25,8 @@ pub struct Ctx {
     pub page: RwSignal<Page>,
     pub selected: RwSignal<Option<String>>,
     pub adding: RwSignal<bool>,
+    /// A folder dropped on the window, for the add dialog to start from.
+    pub add_path: RwSignal<Option<String>>,
     pub toast: RwSignal<Option<String>>,
     /// Bumped on every state change, so open pages can reload their own data.
     pub tick: RwSignal<u64>,
@@ -196,6 +198,7 @@ fn App() -> impl IntoView {
         page: RwSignal::new(Page::Folders),
         selected: RwSignal::new(None),
         adding: RwSignal::new(false),
+        add_path: RwSignal::new(None),
         toast: RwSignal::new(None),
         tick: RwSignal::new(0),
     };
@@ -214,6 +217,13 @@ fn App() -> impl IntoView {
             }
         });
     });
+    api::listen::<String>(EVENT_ADD_FOLDER, move |path| {
+        if c.state.get_untracked().is_some_and(|s| s.signed_in) {
+            c.page.set(Page::Folders);
+            c.add_path.set(Some(path));
+            c.adding.set(true);
+        }
+    });
     api::listen::<String>(EVENT_NAVIGATE, move |page| {
         c.page.set(match page.as_str() {
             "conflicts" => Page::Conflicts,
@@ -227,10 +237,15 @@ fn App() -> impl IntoView {
             apply_theme(&s.settings);
         }
     });
-    // Keyboard: Ctrl+N add folder, Ctrl+R / F5 sync now, Ctrl+, settings, Ctrl+1..4 sections.
+    // Keyboard: Ctrl+N add folder, Ctrl+R / F5 sync now, Ctrl+, settings, Ctrl+1..4 sections, Ctrl+Q quit.
     let keys = window_event_listener(leptos::ev::keydown, move |e| {
         let ctrl = e.ctrl_key() || e.meta_key();
         let key = e.key();
+        if ctrl && key == "q" {
+            e.prevent_default();
+            c.act(async { api::invoke0::<()>(cmd::QUIT).await });
+            return;
+        }
         let signed_in = c.state.get_untracked().is_some_and(|s| s.signed_in);
         if !signed_in {
             return;

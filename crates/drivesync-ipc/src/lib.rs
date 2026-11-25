@@ -11,6 +11,8 @@ pub const EVENT_STATE: &str = "state-changed";
 pub const EVENT_PROGRESS: &str = "progress";
 /// Asks the UI to open a page ("folders", "conflicts", "activity", "settings").
 pub const EVENT_NAVIGATE: &str = "navigate";
+/// A folder was dropped on the window: the payload is its path, for "Add folder".
+pub const EVENT_ADD_FOLDER: &str = "add-folder";
 
 pub mod cmd {
     pub const GET_STATE: &str = "get_state";
@@ -36,6 +38,8 @@ pub mod cmd {
     pub const OPEN_IN_DRIVE: &str = "open_in_drive";
     pub const OPEN_URL: &str = "open_url";
     pub const EXPORT_LOGS: &str = "export_logs";
+    pub const OPEN_LOGS: &str = "open_logs";
+    pub const QUIT: &str = "quit";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -290,6 +294,12 @@ pub struct RevealArgs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UrlArgs {
     pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportLogsArgs {
+    /// Replace file and folder names too (locations and the account are always replaced).
+    pub hide_names: bool,
 }
 
 /// The accents offered in Settings (the phone's eight seed colors).

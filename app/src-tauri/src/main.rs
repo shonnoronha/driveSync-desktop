@@ -10,7 +10,7 @@ mod views;
 use std::sync::{Arc, Mutex};
 
 use drivesync_db::AppDirs;
-use drivesync_ipc::{EVENT_NAVIGATE, EVENT_PROGRESS, EVENT_STATE, ProgressEvent};
+use drivesync_ipc::{EVENT_ADD_FOLDER, EVENT_NAVIGATE, EVENT_PROGRESS, EVENT_STATE, ProgressEvent};
 use drivesync_platform::network::SystemNetwork;
 use drivesync_platform::notify::DesktopNotifier;
 use drivesync_service::{App, Event};
@@ -46,15 +46,23 @@ pub fn apply_autostart(handle: &AppHandle, wanted: bool) {
     commands::sync_autostart(handle, wanted);
 }
 
-fn init_logging(dirs: &AppDirs) -> Option<tracing_appender::non_blocking::WorkerGuard> {
+/// A daily log file, keeping as many days as the "keep activity and logs" setting.
+fn init_logging(
+    dirs: &AppDirs,
+    keep_days: u32,
+) -> Option<tracing_appender::non_blocking::WorkerGuard> {
     use tracing_subscriber::prelude::*;
     let filter = tracing_subscriber::EnvFilter::try_from_env("DRIVESYNC_LOG")
         .unwrap_or_else(|_| "info".into());
     let _ = std::fs::create_dir_all(&dirs.logs);
-    let (file, guard) = tracing_appender::non_blocking(tracing_appender::rolling::daily(
-        &dirs.logs,
-        "drive-sync.log",
-    ));
+    let appender = tracing_appender::rolling::Builder::new()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix("drive-sync")
+        .filename_suffix("log")
+        .max_log_files(keep_days.max(1) as usize)
+        .build(&dirs.logs)
+        .ok()?;
+    let (file, guard) = tracing_appender::non_blocking(appender);
     let stderr = cfg!(debug_assertions).then(tracing_subscriber::fmt::layer);
     tracing_subscriber::registry()
         .with(filter)
@@ -73,7 +81,8 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let background = args.iter().any(|a| a == "--background");
     let dirs = AppDirs::resolve();
-    let _log_guard = init_logging(&dirs);
+    let keep_days = drivesync_db::Settings::load(&dirs.settings()).log_retention_days;
+    let _log_guard = init_logging(&dirs, keep_days);
 
     let app = match App::open(dirs) {
         Ok(app) => app,
@@ -102,6 +111,14 @@ fn main() {
             Some(vec!["--background"]),
         ))
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| {
+            // A folder dropped on the window starts "Add folder" with it.
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
+                && let Some(dir) = paths.iter().find(|p| p.is_dir())
+            {
+                let _ = window.emit(EVENT_ADD_FOLDER, dir.display().to_string());
+            }
+        })
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(Shell {
             app: app.clone(),
@@ -131,6 +148,8 @@ fn main() {
             commands::open_in_drive,
             commands::open_url,
             commands::export_logs,
+            commands::open_logs,
+            commands::quit,
         ])
         .setup(move |tauri_app| {
             let handle = tauri_app.handle().clone();
@@ -151,6 +170,12 @@ fn main() {
             });
             apply_autostart(&handle, app.settings().start_on_login);
             app.start();
+            let (net, sleepy, awake) = (app.clone(), app.clone(), app.clone());
+            drivesync_platform::network::watch(move |online| net.network_changed(online));
+            drivesync_platform::power::watch_sleep(
+                move || sleepy.prepare_for_sleep(std::time::Duration::from_secs(3)),
+                move || awake.woke_up(),
+            );
             if !background || !app.is_signed_in() {
                 show_window(&handle, None);
             }

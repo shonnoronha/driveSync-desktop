@@ -436,3 +436,232 @@ fn sign_out_clears_the_app_but_not_the_files() {
     assert_eq!(r.app.settings().accent, 0x123456, "appearance is kept");
     assert!(a.join("keep.txt").exists());
 }
+
+#[test]
+fn a_hold_starts_nothing_until_released() {
+    let h = host(&["a"], 10);
+    let s = Scheduler::new(h.clone(), config(1));
+    s.start();
+    s.hold();
+    s.request("a", Trigger::User);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        h.runs.lock().unwrap().is_empty(),
+        "not even a user request runs while the computer goes to sleep"
+    );
+    s.release();
+    wait_until("run after release", Duration::from_secs(2), || {
+        h.runs.lock().unwrap().len() == 1
+    });
+    s.shutdown();
+}
+
+fn last_sync(app: &App) -> Option<i64> {
+    app.pairs().unwrap()[0].last_sync_at
+}
+
+fn idle(app: &App, id: &str) -> bool {
+    !app.is_syncing(id) && last_sync(app).is_some()
+}
+
+#[test]
+fn the_apps_own_writes_are_echoes_and_real_edits_are_not() {
+    let r = rig();
+    let local = mk(&r.folders, "Echo");
+    std::fs::write(local.join("mine.txt"), "mine").unwrap();
+    let pair = add(&r.app, local.clone(), None).unwrap();
+    r.drive
+        .add_file(&pair.drive_folder_id, "from-phone.txt", "phone");
+    assert!(matches!(
+        r.app.run_pair(&pair.id, Trigger::User, &|_| {}),
+        RunResult::Completed { .. }
+    ));
+    let downloaded = local.join("from-phone.txt");
+    assert!(downloaded.exists());
+    assert!(
+        r.app.is_echo(&pair.id, std::slice::from_ref(&downloaded)),
+        "a download"
+    );
+    assert!(
+        r.app.is_echo(&pair.id, &[local.join("mine.txt")]),
+        "an upload"
+    );
+    assert!(
+        r.app.is_echo(&pair.id, &[local.join("gone-again.tmp")]),
+        "made and deleted before the run"
+    );
+
+    std::fs::write(&downloaded, "edited on this computer").unwrap();
+    assert!(!r.app.is_echo(&pair.id, &[downloaded]), "an edit");
+    std::fs::write(local.join("new.txt"), "new").unwrap();
+    assert!(
+        !r.app.is_echo(&pair.id, &[local.join("new.txt")]),
+        "a new file"
+    );
+    std::fs::remove_file(local.join("mine.txt")).unwrap();
+    assert!(
+        !r.app.is_echo(&pair.id, &[local.join("mine.txt")]),
+        "a delete"
+    );
+    assert!(
+        !r.app
+            .is_echo(&pair.id, &[r.folders.path().join("elsewhere.txt")]),
+        "outside the folder"
+    );
+}
+
+#[test]
+fn a_download_does_not_start_another_run_but_an_edit_does() {
+    let r = rig();
+    r.app.start();
+    let local = mk(&r.folders, "Quiet");
+    std::fs::write(local.join("a.txt"), "A").unwrap();
+    let pair = add(&r.app, local.clone(), None).unwrap();
+    wait_until("first sync", Duration::from_secs(10), || {
+        r.drive
+            .children(&pair.drive_folder_id)
+            .contains_key("a.txt")
+            && idle(&r.app, &pair.id)
+    });
+    r.drive
+        .add_file(&pair.drive_folder_id, "from-phone.txt", "phone");
+    r.app.sync_now(&pair.id);
+    wait_until("download", Duration::from_secs(10), || {
+        local.join("from-phone.txt").exists()
+    });
+    wait_until("idle", Duration::from_secs(10), || idle(&r.app, &pair.id));
+    std::thread::sleep(Duration::from_millis(300));
+    let after_download = last_sync(&r.app);
+    // The watcher waits one quiet second (the rig's change delay) before it reports.
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(
+        last_sync(&r.app),
+        after_download,
+        "the download's own file events started no run"
+    );
+
+    std::fs::write(local.join("b.txt"), "B").unwrap();
+    wait_until("edit uploaded", Duration::from_secs(10), || {
+        r.drive
+            .children(&pair.drive_folder_id)
+            .contains_key("b.txt")
+    });
+    r.app.stop();
+}
+
+#[test]
+fn sleep_holds_syncing_and_waking_up_catches_up() {
+    let r = rig();
+    r.app.start();
+    let local = mk(&r.folders, "Sleepy");
+    let pair = add(&r.app, local.clone(), None).unwrap();
+    wait_until("first sync", Duration::from_secs(10), || {
+        idle(&r.app, &pair.id)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+
+    r.app.prepare_for_sleep(Duration::from_secs(2));
+    let before = last_sync(&r.app);
+    r.drive.add_file(&pair.drive_folder_id, "x.txt", "x");
+    r.app.sync_now(&pair.id);
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(last_sync(&r.app), before, "nothing runs while asleep");
+    assert!(!local.join("x.txt").exists());
+
+    r.app.woke_up();
+    wait_until("catch-up after waking", Duration::from_secs(10), || {
+        local.join("x.txt").exists()
+    });
+    r.app.stop();
+}
+
+#[test]
+fn the_network_coming_back_starts_a_catch_up() {
+    let r = rig();
+    r.app.start();
+    let local = mk(&r.folders, "Net");
+    let pair = add(&r.app, local.clone(), None).unwrap();
+    wait_until("first sync", Duration::from_secs(10), || {
+        idle(&r.app, &pair.id)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    r.drive.add_file(&pair.drive_folder_id, "y.txt", "y");
+    r.app.network_changed(false);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        !local.join("y.txt").exists(),
+        "going offline starts nothing"
+    );
+    r.app.network_changed(true);
+    wait_until("catch-up when back online", Duration::from_secs(10), || {
+        local.join("y.txt").exists()
+    });
+    r.app.stop();
+}
+
+fn zip_text(path: &std::path::Path) -> HashMap<String, String> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let mut out = HashMap::new();
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i).unwrap();
+        let mut text = String::new();
+        f.read_to_string(&mut text).unwrap();
+        out.insert(f.name().to_string(), text);
+    }
+    out
+}
+
+#[test]
+fn exported_logs_hide_locations_the_account_and_optionally_names() {
+    let r = rig();
+    let local = mk(&r.folders, "Private");
+    std::fs::write(local.join("secret-plan.txt"), "x").unwrap();
+    let pair = add(&r.app, local.clone(), None).unwrap();
+    r.app.run_pair(&pair.id, Trigger::User, &|_| {});
+    std::fs::create_dir_all(&r.app.dirs.logs).unwrap();
+    std::fs::write(
+        r.app.dirs.logs.join("drive-sync.log.2026-11-25"),
+        format!(
+            "WARN can't watch {}/secret-plan.txt: denied\nINFO signed in as user@example.com\n",
+            local.display()
+        ),
+    )
+    .unwrap();
+    let out = TempDir::new().unwrap();
+
+    let hidden = out.path().join("hidden.zip");
+    r.app.export_diagnostics(&hidden, true).unwrap();
+    let files = zip_text(&hidden);
+    for name in [
+        "about.txt",
+        "folders.csv",
+        "activity.csv",
+        "logs/drive-sync.log.2026-11-25",
+    ] {
+        assert!(files.contains_key(name), "{name} in {:?}", files.keys());
+    }
+    let all: String = files.values().cloned().collect();
+    let local_text = local.display().to_string();
+    for private in [
+        local_text.as_str(),
+        "user@example.com",
+        "secret-plan",
+        "Private",
+    ] {
+        assert!(!all.contains(private), "{private} leaked:\n{all}");
+    }
+    assert!(all.contains("<folder 1>/"), "{all}");
+    assert!(
+        files["activity.csv"].contains(".txt"),
+        "extensions are kept"
+    );
+    assert!(!out.path().join("hidden.zip.part").exists());
+
+    let named = out.path().join("named.zip");
+    r.app.export_diagnostics(&named, false).unwrap();
+    let all: String = zip_text(&named).values().cloned().collect();
+    assert!(all.contains("secret-plan.txt"), "names shown when asked");
+    assert!(!all.contains(local_text.as_str()), "locations never shown");
+    assert!(!all.contains("user@example.com"));
+}

@@ -4,8 +4,8 @@ Two-way sync between folders on your computer and Google Drive, working together
 [Drive Sync Android app](https://github.com/shonnoronha/driveSync) on the same Drive folders.
 
 > **Status: early development.** The sync engine, Google Drive client, sign-in, storage, background service,
-> command-line tool and window UI are built and tested; the desktop shell has not been compiled yet, and nothing
-> has been tried against a real Google Drive account. See [`docs/PLAN.md`](docs/PLAN.md).
+> command-line tool, window UI and desktop shell are built and tested, and the deb and rpm packages build; nothing
+> has been tried against a real Google Drive account yet. See [`docs/PLAN.md`](docs/PLAN.md).
 
 ## What it will do
 - Keep chosen folders on your computer in two-way sync with folders inside **Drive Sync** in your Google Drive,

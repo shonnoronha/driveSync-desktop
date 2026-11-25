@@ -447,6 +447,29 @@ impl Db {
         Ok(Some(BaseSnapshot { entries }))
     }
 
+    /// One path's base entry (no matter whether the pair has a base yet).
+    pub fn base_entry(&self, pair_id: &str, path: &RelPath) -> DbResult<Option<BaseEntry>> {
+        self.conn()
+            .query_row(
+                "SELECT is_folder, md5, local_size, local_last_modified, remote_file_id, remote_version
+                 FROM base_entries WHERE pair_id=?1 AND path=?2",
+                params![pair_id, path.as_str()],
+                |r| {
+                    Ok(BaseEntry {
+                        path: path.clone(),
+                        is_folder: r.get(0)?,
+                        md5: r.get(1)?,
+                        local_size: r.get(2)?,
+                        local_last_modified: r.get(3)?,
+                        remote_file_id: r.get(4)?,
+                        remote_version: r.get(5)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(db_err)
+    }
+
     /// Rule 2 (echo suppression): one action's base updates and the "has base" mark in ONE transaction.
     pub fn commit_base(&self, pair_id: &str, updates: &[BaseUpdate]) -> DbResult<()> {
         self.tx(|tx| {

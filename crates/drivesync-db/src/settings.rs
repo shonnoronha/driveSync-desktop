@@ -141,6 +141,11 @@ impl AppDirs {
         }
     }
 
+    /// The user's Downloads folder, where exports are offered first.
+    pub fn downloads() -> Option<PathBuf> {
+        directories::UserDirs::new().and_then(|u| u.download_dir().map(Path::to_path_buf))
+    }
+
     pub fn under(root: &Path) -> AppDirs {
         AppDirs {
             data: root.join("data"),

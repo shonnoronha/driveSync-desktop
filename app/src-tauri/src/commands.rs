@@ -403,9 +403,43 @@ pub fn open_url(args: UrlArgs) -> Res<()> {
     drivesync_platform::open_url(&args.url).map_err(|e| e.to_string())
 }
 
+/// Asks where to save the export, writes it and shows it in the file manager. `None` when the user cancelled.
 #[tauri::command]
-pub fn export_logs(shell: State<'_, Shell>) -> Res<()> {
+pub async fn export_logs(
+    handle: AppHandle,
+    shell: State<'_, Shell>,
+    args: ExportLogsArgs,
+) -> Res<Option<String>> {
+    let app = shell.app.clone();
+    blocking(move || {
+        let mut dialog = handle
+            .dialog()
+            .file()
+            .set_title("Export logs")
+            .set_file_name(drivesync_service::diagnostics::default_export_name())
+            .add_filter("Zip archive", &["zip"]);
+        if let Some(downloads) = drivesync_db::AppDirs::downloads() {
+            dialog = dialog.set_directory(downloads);
+        }
+        let Some(dest) = dialog.blocking_save_file().and_then(|p| p.into_path().ok()) else {
+            return Ok(None);
+        };
+        app.export_diagnostics(&dest, args.hide_names)
+            .map_err(|e| e.message)?;
+        let _ = drivesync_platform::reveal(&dest);
+        Ok(Some(dest.display().to_string()))
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn open_logs(shell: State<'_, Shell>) -> Res<()> {
     drivesync_platform::reveal(&shell.app.dirs.logs).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn quit(handle: AppHandle) {
+    handle.exit(0);
 }
 
 /// Keeps the OS login item in line with the setting.

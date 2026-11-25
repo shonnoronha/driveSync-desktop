@@ -24,6 +24,8 @@ pub enum Trigger {
     FileChange,
     Periodic,
     Resume,
+    /// The network came back after being down.
+    NetworkBack,
     Retry,
     Startup,
 }
@@ -81,6 +83,8 @@ struct State {
     last_periodic: Instant,
     last_wall: SystemTime,
     last_mono: Instant,
+    /// The computer is going to sleep: start nothing, not even user requests (they stay queued).
+    held: bool,
     stop: bool,
 }
 
@@ -106,6 +110,7 @@ impl Scheduler {
                 last_periodic: Instant::now(),
                 last_wall: SystemTime::now(),
                 last_mono: Instant::now(),
+                held: false,
                 stop: false,
             }),
             wake: Condvar::new(),
@@ -191,6 +196,24 @@ impl Scheduler {
         self.state.lock().unwrap().paused_until.flatten()
     }
 
+    /// Starts no new run until [`Scheduler::release`]; runs already going are left to the caller to cancel.
+    pub fn hold(&self) {
+        self.state.lock().unwrap().held = true;
+    }
+
+    pub fn release(&self) {
+        self.state.lock().unwrap().held = false;
+        self.wake.notify_all();
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.state.lock().unwrap().held
+    }
+
+    pub fn is_running(&self, pair_id: &str) -> bool {
+        self.state.lock().unwrap().running.contains(pair_id)
+    }
+
     pub fn running(&self) -> Vec<String> {
         self.state.lock().unwrap().running.iter().cloned().collect()
     }
@@ -210,6 +233,14 @@ impl Scheduler {
         loop {
             if s.stop {
                 return None;
+            }
+            if s.held {
+                s = self
+                    .wake
+                    .wait_timeout(s, Duration::from_millis(500))
+                    .unwrap()
+                    .0;
+                continue;
             }
             let paused = match s.paused_until {
                 Some(None) => true,

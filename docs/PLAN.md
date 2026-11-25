@@ -22,9 +22,9 @@ Kotlin, the engine is now ported to Rust and kept identical to the phone's throu
 | D6 auth + Drive + headless sync | Done: `drivesync-auth`, `drivesync-drive` (tested against an in-memory fake Drive), `drivesync` CLI |
 | D7 storage | Done: `drivesync-db` (SQLite, settings, app folders) |
 | D8 service | Done: `drivesync-service` (runner, scheduler, watchers, notifications on change) |
-| D9 shell + platform | Code written (`app/src-tauri`, `drivesync-platform`); the shell is not compiled yet (needs the WebKitGTK dev packages) |
+| D9 shell + platform | Done: the shell compiles and passes clippy; network-back and sleep/resume handling (NetworkManager, logind), drop a folder on the window, Ctrl+Q, log export |
 | D10 UI | Done (`app/ui`, Leptos); builds with trunk |
-| D11 packaging | Config written (Tauri bundler, AppStream metainfo, icons); not built yet |
+| D11 packaging | deb and rpm build locally (`cargo tauri build`); the AppImage step needs the bundler's linuxdeploy download |
 | D12–D14 | Not started |
 
 Deviations from the plan below:

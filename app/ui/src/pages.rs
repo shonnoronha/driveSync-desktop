@@ -317,6 +317,7 @@ pub fn SettingsPage() -> impl IntoView {
         c.act(async move { api::invoke(cmd::UPDATE_SETTINGS, &s).await });
     };
     let s = move || c.state.get().map(|s| s.settings).unwrap_or_default();
+    let hide_names = RwSignal::new(true);
     let switch = move |label: &'static str,
                        hint: &'static str,
                        get: fn(&SettingsView) -> bool,
@@ -460,7 +461,7 @@ pub fn SettingsPage() -> impl IntoView {
             <div class="group">
                 <div class="row">
                     <span class="row-main">
-                        <span>"Keep activity for"</span>
+                        <span>"Keep activity and logs for"</span>
                     </span>
                     <select on:change=move |ev| {
                         let v: u32 = event_target_value(&ev).parse().unwrap_or(30);
@@ -472,11 +473,38 @@ pub fn SettingsPage() -> impl IntoView {
                             .collect_view()}
                     </select>
                 </div>
-                <button class="row link" on:click=move |_| c.act(async { api::invoke0(cmd::EXPORT_LOGS).await })>
+                <button class="row link" on:click=move |_| {
+                    let hide_names = hide_names.get_untracked();
+                    spawn_local(async move {
+                        match api::invoke::<_, Option<String>>(cmd::EXPORT_LOGS, &ExportLogsArgs { hide_names }).await {
+                            Ok(Some(path)) => c.toast.set(Some(format!("Saved {path}"))),
+                            Ok(None) => {}
+                            Err(e) => c.toast.set(Some(e)),
+                        }
+                    });
+                }>
                     {icon(icons::BUG_REPORT)}
                     <span class="row-main">
+                        <span>"Export logs"</span>
+                        <span class="quiet">"A zip for bug reports: logs, activity and folder status. Folder locations and your account are left out; logs never contain file contents or passwords."</span>
+                    </span>
+                    {icon(icons::CHEVRON_RIGHT)}
+                </button>
+                <label class="row switch">
+                    <span class="row-main">
+                        <span>"Hide file and folder names in the export"</span>
+                    </span>
+                    <input
+                        type="checkbox"
+                        class="toggle"
+                        prop:checked=move || hide_names.get()
+                        on:change=move |ev| hide_names.set(event_target_checked(&ev))
+                    />
+                </label>
+                <button class="row link" on:click=move |_| c.act(async { api::invoke0(cmd::OPEN_LOGS).await })>
+                    {icon(icons::FOLDER_OPEN)}
+                    <span class="row-main">
                         <span>"Open the logs folder"</span>
-                        <span class="quiet">"For bug reports. Logs never contain file contents or passwords."</span>
                     </span>
                     {icon(icons::CHEVRON_RIGHT)}
                 </button>

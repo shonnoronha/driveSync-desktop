@@ -587,30 +587,38 @@ pub fn AddFolderDialog() -> impl IntoView {
     let drive: RwSignal<Option<Vec<DriveFolderView>>> = RwSignal::new(None);
     let busy = RwSignal::new(false);
     let error: RwSignal<Option<String>> = RwSignal::new(None);
+    let choose = move |p: String| {
+        let base = p.rsplit(['/', '\\']).next().unwrap_or("").to_string();
+        path.set(p);
+        if name.get_untracked().is_empty() {
+            name.set(base.clone());
+        }
+        // Link the same-named Drive Sync folder by default, like the phone.
+        if link.get_untracked().is_none()
+            && let Some(m) = drive
+                .get_untracked()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|d| d.linked_by.is_none() && d.name == base)
+        {
+            link.set(Some(m.id));
+        }
+    };
     spawn_local(async move {
         match api::invoke0::<Vec<DriveFolderView>>(cmd::DRIVE_FOLDERS).await {
             Ok(list) => drive.set(Some(list)),
             Err(e) => error.set(Some(e)),
         }
+        // A folder dropped on the window (after the Drive list, so a same-named folder is linked).
+        if let Some(p) = c.add_path.get_untracked() {
+            c.add_path.set(None);
+            choose(p);
+        }
     });
     let pick = move |_| {
         spawn_local(async move {
             if let Ok(Some(p)) = api::invoke0::<Option<String>>(cmd::PICK_FOLDER).await {
-                let base = p.rsplit(['/', '\\']).next().unwrap_or("").to_string();
-                path.set(p);
-                if name.get_untracked().is_empty() {
-                    name.set(base.clone());
-                }
-                // Link the same-named Drive Sync folder by default, like the phone.
-                if link.get_untracked().is_none()
-                    && let Some(m) = drive
-                        .get_untracked()
-                        .unwrap_or_default()
-                        .into_iter()
-                        .find(|d| d.linked_by.is_none() && d.name == base)
-                {
-                    link.set(Some(m.id));
-                }
+                choose(p);
             }
         });
     };
