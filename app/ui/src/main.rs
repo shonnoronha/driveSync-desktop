@@ -93,6 +93,34 @@ fn apply_theme(state: &AppState) {
     }
 }
 
+/// The window's own storage (WebKit's local storage), for small conveniences only: it can be empty or
+/// unavailable, and nothing depends on it.
+fn local_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
+fn remembered(key: &str) -> Option<String> {
+    local_storage()?.get_item(key).ok().flatten()
+}
+
+fn remember(key: &str, value: Option<&str>) {
+    if let Some(s) = local_storage() {
+        let _ = match value {
+            Some(v) => s.set_item(key, v),
+            None => s.remove_item(key),
+        };
+    }
+}
+
+fn page_name(page: Page) -> &'static str {
+    match page {
+        Page::Folders => "folders",
+        Page::Conflicts => "conflicts",
+        Page::Activity => "activity",
+        Page::Settings => "settings",
+    }
+}
+
 /// Opens a page by its name from the shell: "conflicts", "activity", "settings", "folder:<id>", or Folders.
 fn go(c: Ctx, page: &str) {
     if let Some(id) = page.strip_prefix("folder:") {
@@ -237,6 +265,17 @@ fn App() -> impl IntoView {
         tick: RwSignal::new(0),
     };
     provide_context(c);
+    // Reopening the window (it is destroyed when closed) comes back to the page and folder last shown.
+    if let Some(page) = remembered("page") {
+        go(c, &page);
+    }
+    if let Some(id) = remembered("folder") {
+        c.selected.set(Some(id));
+    }
+    Effect::new(move |_| {
+        remember("page", Some(page_name(c.page.get())));
+        remember("folder", c.selected.get().as_deref());
+    });
     c.refresh();
     api::listen::<()>(EVENT_STATE, move |_| c.refresh());
     api::listen::<ProgressEvent>(EVENT_PROGRESS, move |e| {
