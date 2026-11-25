@@ -48,13 +48,21 @@ pub fn apply_autostart(handle: &AppHandle, wanted: bool) {
 
 fn init_logging(dirs: &AppDirs) -> Option<tracing_appender::non_blocking::WorkerGuard> {
     use tracing_subscriber::prelude::*;
-    let filter = tracing_subscriber::EnvFilter::try_from_env("DRIVESYNC_LOG").unwrap_or_else(|_| "info".into());
+    let filter = tracing_subscriber::EnvFilter::try_from_env("DRIVESYNC_LOG")
+        .unwrap_or_else(|_| "info".into());
     let _ = std::fs::create_dir_all(&dirs.logs);
-    let (file, guard) = tracing_appender::non_blocking(tracing_appender::rolling::daily(&dirs.logs, "drive-sync.log"));
+    let (file, guard) = tracing_appender::non_blocking(tracing_appender::rolling::daily(
+        &dirs.logs,
+        "drive-sync.log",
+    ));
     let stderr = cfg!(debug_assertions).then(tracing_subscriber::fmt::layer);
     tracing_subscriber::registry()
         .with(filter)
-        .with(tracing_subscriber::fmt::layer().with_writer(file).with_ansi(false))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(file)
+                .with_ansi(false),
+        )
         .with(stderr)
         .try_init()
         .ok()?;
@@ -89,10 +97,16 @@ fn main() {
                 show_window(handle, None);
             }
         }))
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--background"])))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--background"]),
+        ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
-        .manage(Shell { app: app.clone(), sign_in: Mutex::new(None) })
+        .manage(Shell {
+            app: app.clone(),
+            sign_in: Mutex::new(None),
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::sign_in,
@@ -124,7 +138,10 @@ fn main() {
             let events = handle.clone();
             app.subscribe(move |event| match event {
                 Event::Progress { pair_id, progress } => {
-                    let payload = ProgressEvent { folder_id: pair_id.clone(), progress: progress.map(views::progress) };
+                    let payload = ProgressEvent {
+                        folder_id: pair_id.clone(),
+                        progress: progress.map(views::progress),
+                    };
                     let _ = events.emit(EVENT_PROGRESS, payload);
                 }
                 _ => {
@@ -150,7 +167,9 @@ fn main() {
     };
     tauri_app.run(move |handle, event| match event {
         // The last window closed: keep syncing in the tray unless the user turned that off.
-        RunEvent::ExitRequested { api, code: None, .. } => {
+        RunEvent::ExitRequested {
+            api, code: None, ..
+        } => {
             if service.settings().keep_running_when_closed {
                 api.prevent_exit();
             }

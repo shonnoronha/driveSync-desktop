@@ -58,5 +58,7 @@ pub const WIFI: &str = "M480-120q-42 0-71-29t-29-71q0-42 29-71t71-29q42 0 71 29t
 
 /// The SVG markup for an icon path.
 pub fn svg(path: &str) -> String {
-    format!(r#"<svg viewBox="0 -960 960 960" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="{path}"/></svg>"#)
+    format!(
+        r#"<svg viewBox="0 -960 960 960" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="{path}"/></svg>"#
+    )
 }

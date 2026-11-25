@@ -11,17 +11,26 @@ extern "C" {
     async fn tauri_invoke(cmd: &str, args: JsValue) -> Result<JsValue, JsValue>;
 
     #[wasm_bindgen(catch, js_namespace = ["window", "__TAURI__", "event"], js_name = listen)]
-    async fn tauri_listen(event: &str, handler: &Closure<dyn FnMut(JsValue)>) -> Result<JsValue, JsValue>;
+    async fn tauri_listen(
+        event: &str,
+        handler: &Closure<dyn FnMut(JsValue)>,
+    ) -> Result<JsValue, JsValue>;
 }
 
 /// True inside the desktop shell (false when the page is opened in a plain browser).
 pub fn in_shell() -> bool {
-    let Some(window) = web_sys::window() else { return false };
-    js_sys::Reflect::get(&window, &JsValue::from_str("__TAURI__")).map(|v| !v.is_undefined()).unwrap_or(false)
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    js_sys::Reflect::get(&window, &JsValue::from_str("__TAURI__"))
+        .map(|v| !v.is_undefined())
+        .unwrap_or(false)
 }
 
 fn to_js(value: &impl Serialize) -> JsValue {
-    value.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).unwrap_or(JsValue::NULL)
+    value
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .unwrap_or(JsValue::NULL)
 }
 
 fn error_text(e: JsValue) -> String {
@@ -52,12 +61,16 @@ pub async fn invoke0<R: DeserializeOwned>(cmd: &str) -> Result<R, String> {
 }
 
 /// Calls `handler` with each event's payload. The listener lives as long as the page.
-pub fn listen<P: DeserializeOwned + 'static>(event: &'static str, mut handler: impl FnMut(P) + 'static) {
+pub fn listen<P: DeserializeOwned + 'static>(
+    event: &'static str,
+    mut handler: impl FnMut(P) + 'static,
+) {
     if !in_shell() {
         return;
     }
     let closure = Closure::<dyn FnMut(JsValue)>::new(move |e: JsValue| {
-        let payload = js_sys::Reflect::get(&e, &JsValue::from_str("payload")).unwrap_or(JsValue::NULL);
+        let payload =
+            js_sys::Reflect::get(&e, &JsValue::from_str("payload")).unwrap_or(JsValue::NULL);
         if let Ok(p) = serde_wasm_bindgen::from_value::<P>(payload) {
             handler(p);
         }
@@ -93,5 +106,7 @@ pub fn when(ms: i64) -> String {
     for (k, v) in [("dateStyle", "medium"), ("timeStyle", "short")] {
         let _ = js_sys::Reflect::set(&opts, &k.into(), &v.into());
     }
-    d.to_locale_string("default", &opts).as_string().unwrap_or_default()
+    d.to_locale_string("default", &opts)
+        .as_string()
+        .unwrap_or_default()
 }

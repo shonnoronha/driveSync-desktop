@@ -9,7 +9,10 @@ use crate::{api, ctx, icon, icons};
 pub fn status_text(f: &FolderView) -> String {
     match f.status {
         Status::Syncing => match f.progress {
-            Some(ProgressView { done: Some(d), total: Some(t) }) if t > 0 => format!("Syncing {d} / {t} files"),
+            Some(ProgressView {
+                done: Some(d),
+                total: Some(t),
+            }) if t > 0 => format!("Syncing {d} / {t} files"),
             _ => "Checking…".into(),
         },
         Status::Idle => match f.last_sync_at {
@@ -194,7 +197,11 @@ fn FolderDetailView(id: String) -> impl IntoView {
     });
     let live = {
         let id = id.clone();
-        move || c.state.get().and_then(|s| s.folders.into_iter().find(|f| f.id == id))
+        move || {
+            c.state
+                .get()
+                .and_then(|s| s.folders.into_iter().find(|f| f.id == id))
+        }
     };
     view! {
         {move || {
@@ -312,7 +319,9 @@ fn Attention(folder: FolderView) -> impl IntoView {
         }
         Status::NeedsAttention => {
             let lower = detail.to_lowercase();
-            let local_problem = lower.contains("computer") || lower.contains("not connected") || lower.contains("folder can't be read");
+            let local_problem = lower.contains("computer")
+                || lower.contains("not connected")
+                || lower.contains("folder can't be read");
             let drive_problem = lower.contains("drive folder");
             let (a, b, d) = (id.clone(), id.clone(), id.clone());
             view! {
@@ -491,7 +500,11 @@ fn FolderSettingsForm(folder: FolderView) -> impl IntoView {
         let args = UpdateFolderArgs {
             id: id_save.clone(),
             name: name.get_untracked(),
-            settings: FolderSettings { direction: direction.get_untracked(), conflict_policy: policy.get_untracked(), mirror_deletions: mirror.get_untracked() },
+            settings: FolderSettings {
+                direction: direction.get_untracked(),
+                conflict_policy: policy.get_untracked(),
+                mirror_deletions: mirror.get_untracked(),
+            },
         };
         c.act(async move {
             api::invoke::<_, ()>(cmd::UPDATE_FOLDER, &args).await?;
@@ -590,7 +603,11 @@ pub fn AddFolderDialog() -> impl IntoView {
                 }
                 // Link the same-named Drive Sync folder by default, like the phone.
                 if link.get_untracked().is_none()
-                    && let Some(m) = drive.get_untracked().unwrap_or_default().into_iter().find(|d| d.linked_by.is_none() && d.name == base)
+                    && let Some(m) = drive
+                        .get_untracked()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|d| d.linked_by.is_none() && d.name == base)
                 {
                     link.set(Some(m.id));
                 }
@@ -602,7 +619,10 @@ pub fn AddFolderDialog() -> impl IntoView {
             local_path: path.get_untracked(),
             name: Some(name.get_untracked()).filter(|n| !n.trim().is_empty()),
             link_folder_id: link.get_untracked(),
-            settings: FolderSettings { direction: direction.get_untracked(), ..FolderSettings::default() },
+            settings: FolderSettings {
+                direction: direction.get_untracked(),
+                ..FolderSettings::default()
+            },
         };
         busy.set(true);
         spawn_local(async move {

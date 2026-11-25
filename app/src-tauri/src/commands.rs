@@ -23,18 +23,29 @@ pub struct Shell {
 type Res<T> = Result<T, String>;
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn folder_names(app: &App) -> HashMap<String, String> {
-    app.pairs().unwrap_or_default().into_iter().map(|p| (p.id, p.name)).collect()
+    app.pairs()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| (p.id, p.name))
+        .collect()
 }
 
 pub fn state(shell: &Shell) -> AppState {
     let app = &shell.app;
     let settings = app.settings();
     let conflicts = app.db.conflicts(None).unwrap_or_default();
-    let folders: Vec<FolderView> = app.pairs().unwrap_or_default().iter().map(|p| views::folder(app, p, &conflicts)).collect();
+    let folders: Vec<FolderView> = app
+        .pairs()
+        .unwrap_or_default()
+        .iter()
+        .map(|p| views::folder(app, p, &conflicts))
+        .collect();
     AppState {
         signed_in: app.is_signed_in(),
         client_configured: app.auth.config().is_configured(),
@@ -61,9 +72,16 @@ pub async fn sign_in(handle: AppHandle, shell: State<'_, Shell>) -> Res<()> {
     let _ = handle.emit(EVENT_STATE, ());
     let app = shell.app.clone();
     let result = blocking(move || {
-        app.sign_in(|url| drivesync_platform::open_url(url).map_err(|e| drivesync_core::StoreError::io(format!("can't open the browser: {e}"))), &cancel)
-            .map(|_| ())
-            .map_err(|e| e.message)
+        app.sign_in(
+            |url| {
+                drivesync_platform::open_url(url).map_err(|e| {
+                    drivesync_core::StoreError::io(format!("can't open the browser: {e}"))
+                })
+            },
+            &cancel,
+        )
+        .map(|_| ())
+        .map_err(|e| e.message)
     })
     .await;
     *shell.sign_in.lock().unwrap() = None;
@@ -90,8 +108,14 @@ pub async fn sign_out(shell: State<'_, Shell>) -> Res<()> {
 #[tauri::command]
 pub async fn pick_folder(handle: AppHandle) -> Res<Option<String>> {
     blocking(move || {
-        let picked = handle.dialog().file().set_title("Choose a folder to sync").blocking_pick_folder();
-        Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string()))
+        let picked = handle
+            .dialog()
+            .file()
+            .set_title("Choose a folder to sync")
+            .blocking_pick_folder();
+        Ok(picked
+            .and_then(|p| p.into_path().ok())
+            .map(|p| p.display().to_string()))
     })
     .await
 }
@@ -104,7 +128,11 @@ pub async fn drive_folders(shell: State<'_, Shell>) -> Res<Vec<DriveFolderView>>
             .drive_folders()
             .map_err(|e| e.message)?
             .into_iter()
-            .map(|c| DriveFolderView { id: c.folder.folder_id, name: c.folder.name, linked_by: c.linked_by })
+            .map(|c| DriveFolderView {
+                id: c.folder.folder_id,
+                name: c.folder.name,
+                linked_by: c.linked_by,
+            })
             .collect())
     })
     .await
@@ -130,21 +158,33 @@ pub async fn add_folder(shell: State<'_, Shell>, args: AddFolderArgs) -> Res<Fol
 #[tauri::command]
 pub fn folder_detail(shell: State<'_, Shell>, args: FolderArgs) -> Res<FolderDetail> {
     let app = &shell.app;
-    let pair = app.db.pair(&args.id).map_err(|e| e.message)?.ok_or("This folder is no longer synced")?;
+    let pair = app
+        .db
+        .pair(&args.id)
+        .map_err(|e| e.message)?
+        .ok_or("This folder is no longer synced")?;
     let (paths, conflicts, skipped) = app.files(&args.id).map_err(|e| e.message)?;
-    let conflict_paths: HashMap<String, &drivesync_db::StoredConflict> = conflicts.iter().map(|c| (c.path.clone(), c)).collect();
+    let conflict_paths: HashMap<String, &drivesync_db::StoredConflict> =
+        conflicts.iter().map(|c| (c.path.clone(), c)).collect();
     let mut files: Vec<FileRow> = paths
         .into_iter()
         .map(|(path, is_folder)| {
             let conflict = conflict_paths.get(&path);
             FileRow {
-                state: if conflict.is_some() { "conflict" } else { "synced" }.into(),
-                note: conflict.map(|c| drivesync_db::describe_conflict(&drivesync_core::plan::Conflict {
-                    path: drivesync_core::RelPath::of(&c.path),
-                    kind: c.kind,
-                    resolution: c.resolution,
-                    conflict_copy: c.conflict_copy.as_deref().map(drivesync_core::RelPath::of),
-                })),
+                state: if conflict.is_some() {
+                    "conflict"
+                } else {
+                    "synced"
+                }
+                .into(),
+                note: conflict.map(|c| {
+                    drivesync_db::describe_conflict(&drivesync_core::plan::Conflict {
+                        path: drivesync_core::RelPath::of(&c.path),
+                        kind: c.kind,
+                        resolution: c.resolution,
+                        conflict_copy: c.conflict_copy.as_deref().map(drivesync_core::RelPath::of),
+                    })
+                }),
                 path,
                 is_folder,
             }
@@ -152,14 +192,33 @@ pub fn folder_detail(shell: State<'_, Shell>, args: FolderArgs) -> Res<FolderDet
         .collect();
     for s in skipped {
         let note = match s.reason {
-            drivesync_core::plan::SkipReason::GoogleNative => "Google Docs, Sheets and Slides stay in Drive",
-            drivesync_core::plan::SkipReason::DuplicateRemoteName => "Another file with this name in Drive was left alone",
+            drivesync_core::plan::SkipReason::GoogleNative => {
+                "Google Docs, Sheets and Slides stay in Drive"
+            }
+            drivesync_core::plan::SkipReason::DuplicateRemoteName => {
+                "Another file with this name in Drive was left alone"
+            }
         };
-        files.push(FileRow { path: s.path, is_folder: false, state: "skipped".into(), note: Some(note.into()) });
+        files.push(FileRow {
+            path: s.path,
+            is_folder: false,
+            state: "skipped".into(),
+            note: Some(note.into()),
+        });
     }
-    files.sort_by(|a, b| a.path.to_lowercase().cmp(&b.path.to_lowercase()));
-    let activity = app.db.activity(Some(&args.id), 50).map_err(|e| e.message)?.into_iter().map(|a| views::activity(a, pair.name.clone())).collect();
-    Ok(FolderDetail { folder: views::folder(app, &pair, &conflicts), activity, files })
+    files.sort_by_cached_key(|f| f.path.to_lowercase());
+    let activity = app
+        .db
+        .activity(Some(&args.id), 50)
+        .map_err(|e| e.message)?
+        .into_iter()
+        .map(|a| views::activity(a, pair.name.clone()))
+        .collect();
+    Ok(FolderDetail {
+        folder: views::folder(app, &pair, &conflicts),
+        activity,
+        files,
+    })
 }
 
 #[tauri::command]
@@ -172,7 +231,9 @@ pub fn sync_now(shell: State<'_, Shell>, args: SyncNowArgs) {
 
 #[tauri::command]
 pub fn pause_all(handle: AppHandle, shell: State<'_, Shell>, args: PauseArgs) {
-    shell.app.pause_all(args.minutes.map(|m| Duration::from_secs(u64::from(m) * 60)));
+    shell
+        .app
+        .pause_all(args.minutes.map(|m| Duration::from_secs(u64::from(m) * 60)));
     let _ = handle.emit(EVENT_STATE, ());
 }
 
@@ -184,20 +245,43 @@ pub fn resume_all(handle: AppHandle, shell: State<'_, Shell>) {
 
 #[tauri::command]
 pub fn set_folder_enabled(shell: State<'_, Shell>, args: EnableArgs) -> Res<()> {
-    shell.app.set_pair_enabled(&args.id, args.enabled).map_err(|e| e.message)
+    shell
+        .app
+        .set_pair_enabled(&args.id, args.enabled)
+        .map_err(|e| e.message)
 }
 
 #[tauri::command]
 pub fn update_folder(shell: State<'_, Shell>, args: UpdateFolderArgs) -> Res<()> {
-    let current = shell.app.db.pair(&args.id).map_err(|e| e.message)?.ok_or("This folder is no longer synced")?;
-    let name = if args.name.trim().is_empty() { current.name.clone() } else { args.name.trim().to_string() };
-    shell.app.update_pair(&args.id, &name, views::pair_settings(&args.settings, current.settings)).map_err(|e| e.message)
+    let current = shell
+        .app
+        .db
+        .pair(&args.id)
+        .map_err(|e| e.message)?
+        .ok_or("This folder is no longer synced")?;
+    let name = if args.name.trim().is_empty() {
+        current.name.clone()
+    } else {
+        args.name.trim().to_string()
+    };
+    shell
+        .app
+        .update_pair(
+            &args.id,
+            &name,
+            views::pair_settings(&args.settings, current.settings),
+        )
+        .map_err(|e| e.message)
 }
 
 #[tauri::command]
 pub async fn remove_folder(shell: State<'_, Shell>, args: RemoveFolderArgs) -> Res<()> {
     let app = shell.app.clone();
-    blocking(move || app.remove_pair(&args.id, args.trash_drive_folder).map_err(|e| e.message)).await
+    blocking(move || {
+        app.remove_pair(&args.id, args.trash_drive_folder)
+            .map_err(|e| e.message)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -248,7 +332,10 @@ pub fn answer_conflict(shell: State<'_, Shell>, args: AnswerArgs) -> Res<()> {
         Answer::KeepDrive => ConflictPolicy::RemoteWins,
         Answer::KeepBoth => ConflictPolicy::KeepBoth,
     };
-    shell.app.answer_conflict(&args.folder_id, &args.path, policy).map_err(|e| e.message)
+    shell
+        .app
+        .answer_conflict(&args.folder_id, &args.path, policy)
+        .map_err(|e| e.message)
 }
 
 #[tauri::command]
@@ -270,7 +357,10 @@ pub fn activity(shell: State<'_, Shell>, args: ActivityArgs) -> Res<Vec<Activity
 #[tauri::command]
 pub fn update_settings(handle: AppHandle, shell: State<'_, Shell>, args: SettingsView) -> Res<()> {
     let before = shell.app.settings();
-    let after = shell.app.update_settings(|s| views::apply_settings(&args, s)).map_err(|e| e.message)?;
+    let after = shell
+        .app
+        .update_settings(|s| views::apply_settings(&args, s))
+        .map_err(|e| e.message)?;
     if before.start_on_login != after.start_on_login {
         crate::apply_autostart(&handle, after.start_on_login);
     }
@@ -280,7 +370,12 @@ pub fn update_settings(handle: AppHandle, shell: State<'_, Shell>, args: Setting
 
 #[tauri::command]
 pub fn reveal(shell: State<'_, Shell>, args: RevealArgs) -> Res<()> {
-    let pair = shell.app.db.pair(&args.id).map_err(|e| e.message)?.ok_or("This folder is no longer synced")?;
+    let pair = shell
+        .app
+        .db
+        .pair(&args.id)
+        .map_err(|e| e.message)?
+        .ok_or("This folder is no longer synced")?;
     let mut path = PathBuf::from(&pair.local_path);
     if let Some(rel) = args.path {
         path.extend(rel.split('/'));
@@ -290,8 +385,14 @@ pub fn reveal(shell: State<'_, Shell>, args: RevealArgs) -> Res<()> {
 
 #[tauri::command]
 pub fn open_in_drive(shell: State<'_, Shell>, args: FolderArgs) -> Res<()> {
-    let pair = shell.app.db.pair(&args.id).map_err(|e| e.message)?.ok_or("This folder is no longer synced")?;
-    drivesync_platform::open_url(&drivesync_platform::drive_folder_url(&pair.drive_folder_id)).map_err(|e| e.to_string())
+    let pair = shell
+        .app
+        .db
+        .pair(&args.id)
+        .map_err(|e| e.message)?
+        .ok_or("This folder is no longer synced")?;
+    drivesync_platform::open_url(&drivesync_platform::drive_folder_url(&pair.drive_folder_id))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

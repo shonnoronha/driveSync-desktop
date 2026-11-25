@@ -7,8 +7,14 @@ use drivesync_service::App;
 
 pub fn progress(p: SyncProgress) -> ProgressView {
     match p {
-        SyncProgress::Checking => ProgressView { done: None, total: None },
-        SyncProgress::Transferring { done, total } => ProgressView { done: Some(done), total: Some(total) },
+        SyncProgress::Checking => ProgressView {
+            done: None,
+            total: None,
+        },
+        SyncProgress::Transferring { done, total } => ProgressView {
+            done: Some(done),
+            total: Some(total),
+        },
     }
 }
 
@@ -31,7 +37,11 @@ pub fn policy(p: ConflictPolicy) -> Policy {
 }
 
 pub fn folder_settings(s: &PairSettings) -> FolderSettings {
-    FolderSettings { direction: direction(s.direction), conflict_policy: policy(s.conflict_policy), mirror_deletions: s.mirror_deletions }
+    FolderSettings {
+        direction: direction(s.direction),
+        conflict_policy: policy(s.conflict_policy),
+        mirror_deletions: s.mirror_deletions,
+    }
 }
 
 /// UI settings onto the engine's, keeping the mass-delete guard as it is.
@@ -80,7 +90,13 @@ pub fn folder(app: &App, p: &SyncPair, conflicts: &[StoredConflict]) -> FolderVi
         last_sync_at: p.last_sync_at,
         progress,
         watching: app.is_watching(&p.id),
-        pending_conflicts: conflicts.iter().filter(|c| c.pair_id == p.id && c.resolution == drivesync_core::plan::ConflictResolution::Pending).count(),
+        pending_conflicts: conflicts
+            .iter()
+            .filter(|c| {
+                c.pair_id == p.id
+                    && c.resolution == drivesync_core::plan::ConflictResolution::Pending
+            })
+            .count(),
     }
 }
 
@@ -107,7 +123,10 @@ pub fn settings(s: &Settings) -> SettingsView {
 }
 
 pub fn apply_settings(v: &SettingsView, s: &mut Settings) {
-    s.sync_interval_minutes = v.sync_interval_minutes.clamp(drivesync_db::settings::MIN_INTERVAL_MINUTES, drivesync_db::settings::MAX_INTERVAL_MINUTES);
+    s.sync_interval_minutes = v.sync_interval_minutes.clamp(
+        drivesync_db::settings::MIN_INTERVAL_MINUTES,
+        drivesync_db::settings::MAX_INTERVAL_MINUTES,
+    );
     s.pause_on_metered = v.pause_on_metered;
     s.device_name = Some(v.device_name.trim().to_string()).filter(|d| !d.is_empty());
     s.log_retention_days = v.log_retention_days.max(1);

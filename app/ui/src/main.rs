@@ -66,7 +66,12 @@ pub fn icon(path: &'static str) -> impl IntoView {
 }
 
 fn apply_theme(s: &SettingsView) {
-    let Some(root) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.document_element()) else { return };
+    let Some(root) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.document_element())
+    else {
+        return;
+    };
     let theme = match s.theme {
         ThemeChoice::System => "system",
         ThemeChoice::Light => "light",
@@ -75,12 +80,19 @@ fn apply_theme(s: &SettingsView) {
     let _ = root.set_attribute("data-theme", theme);
     let _ = root.set_attribute("data-black", if s.pure_black { "true" } else { "false" });
     if let Ok(el) = root.dyn_into::<web_sys::HtmlElement>() {
-        let _ = el.style().set_property("--accent", &format!("#{:06x}", s.accent));
+        let _ = el
+            .style()
+            .set_property("--accent", &format!("#{:06x}", s.accent));
     }
 }
 
 #[component]
-fn NavItem(page: Page, label: &'static str, icon_path: &'static str, #[prop(optional)] badge: Option<Signal<usize>>) -> impl IntoView {
+fn NavItem(
+    page: Page,
+    label: &'static str,
+    icon_path: &'static str,
+    #[prop(optional)] badge: Option<Signal<usize>>,
+) -> impl IntoView {
     let c = ctx();
     view! {
         <button
@@ -110,9 +122,21 @@ fn Shell() -> impl IntoView {
     let conflicts = Signal::derive(move || c.state.get().map(|s| s.pending_conflicts).unwrap_or(0));
     let status = move || {
         let s = c.state.get()?;
-        let syncing = s.folders.iter().filter(|f| f.status == Status::Syncing).count();
-        let attention =
-            s.folders.iter().filter(|f| matches!(f.status, Status::NeedsAttention | Status::WaitingForConfirmation)).count();
+        let syncing = s
+            .folders
+            .iter()
+            .filter(|f| f.status == Status::Syncing)
+            .count();
+        let attention = s
+            .folders
+            .iter()
+            .filter(|f| {
+                matches!(
+                    f.status,
+                    Status::NeedsAttention | Status::WaitingForConfirmation
+                )
+            })
+            .count();
         Some(if s.paused {
             ("paused", "Paused".to_string())
         } else if syncing > 0 {
@@ -215,7 +239,9 @@ fn App() -> impl IntoView {
             (true, "n") => c.adding.set(true),
             (true, "r") | (_, "F5") => {
                 e.prevent_default();
-                c.act(async { api::invoke::<_, ()>(cmd::SYNC_NOW, &SyncNowArgs { id: None }).await });
+                c.act(async {
+                    api::invoke::<_, ()>(cmd::SYNC_NOW, &SyncNowArgs { id: None }).await
+                });
             }
             (true, ",") => c.page.set(Page::Settings),
             (true, "1") => c.page.set(Page::Folders),

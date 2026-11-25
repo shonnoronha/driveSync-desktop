@@ -97,7 +97,17 @@ pub fn ConflictsPage() -> impl IntoView {
         });
     });
     let answer = move |folder_id: String, path: String, answer: Answer| {
-        c.act(async move { api::invoke(cmd::ANSWER_CONFLICT, &AnswerArgs { folder_id, path, answer }).await });
+        c.act(async move {
+            api::invoke(
+                cmd::ANSWER_CONFLICT,
+                &AnswerArgs {
+                    folder_id,
+                    path,
+                    answer,
+                },
+            )
+            .await
+        });
     };
     view! {
         <section class="page">
@@ -235,7 +245,15 @@ pub fn ActivityPage() -> impl IntoView {
     Effect::new(move |_| {
         c.tick.get();
         spawn_local(async move {
-            if let Ok(list) = api::invoke::<_, Vec<ActivityView>>(cmd::ACTIVITY, &ActivityArgs { folder_id: None, limit: 500 }).await {
+            if let Ok(list) = api::invoke::<_, Vec<ActivityView>>(
+                cmd::ACTIVITY,
+                &ActivityArgs {
+                    folder_id: None,
+                    limit: 500,
+                },
+            )
+            .await
+            {
                 items.set(list);
             }
         });
@@ -287,7 +305,9 @@ pub fn ActivityPage() -> impl IntoView {
 pub fn SettingsPage() -> impl IntoView {
     let c = ctx();
     let edit = move |change: Box<dyn FnOnce(&mut SettingsView)>| {
-        let Some(mut s) = c.state.get_untracked().map(|s| s.settings) else { return };
+        let Some(mut s) = c.state.get_untracked().map(|s| s.settings) else {
+            return;
+        };
         change(&mut s);
         c.state.update(|st| {
             if let Some(st) = st {
@@ -297,7 +317,10 @@ pub fn SettingsPage() -> impl IntoView {
         c.act(async move { api::invoke(cmd::UPDATE_SETTINGS, &s).await });
     };
     let s = move || c.state.get().map(|s| s.settings).unwrap_or_default();
-    let switch = move |label: &'static str, hint: &'static str, get: fn(&SettingsView) -> bool, set: fn(&mut SettingsView, bool)| {
+    let switch = move |label: &'static str,
+                       hint: &'static str,
+                       get: fn(&SettingsView) -> bool,
+                       set: fn(&mut SettingsView, bool)| {
         view! {
             <label class="row switch">
                 <span class="row-main">

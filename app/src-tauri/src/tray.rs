@@ -9,7 +9,9 @@ use crate::commands::Shell;
 const TRAY_ID: &str = "main";
 
 fn status_line(handle: &AppHandle) -> (String, bool) {
-    let Some(shell) = handle.try_state::<Shell>() else { return ("Drive Sync".into(), false) };
+    let Some(shell) = handle.try_state::<Shell>() else {
+        return ("Drive Sync".into(), false);
+    };
     let app = &shell.app;
     if !app.is_signed_in() {
         return ("Not signed in".into(), false);
@@ -19,7 +21,13 @@ fn status_line(handle: &AppHandle) -> (String, bool) {
     let syncing = pairs.iter().filter(|p| app.is_syncing(&p.id)).count();
     let attention = pairs
         .iter()
-        .filter(|p| matches!(p.status, drivesync_db::PairStatus::NeedsAttention | drivesync_db::PairStatus::WaitingForConfirmation))
+        .filter(|p| {
+            matches!(
+                p.status,
+                drivesync_db::PairStatus::NeedsAttention
+                    | drivesync_db::PairStatus::WaitingForConfirmation
+            )
+        })
         .count();
     let line = if paused {
         "Syncing is paused".to_string()
@@ -48,7 +56,20 @@ fn build_menu(handle: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let drive = MenuItem::with_id(handle, "drive", "Open Google Drive", true, None::<&str>)?;
     let quit = MenuItem::with_id(handle, "quit", "Quit", true, None::<&str>)?;
     let sep = || PredefinedMenuItem::separator(handle);
-    Menu::with_items(handle, &[&status, &sep()?, &sync, &pause, &sep()?, &open, &drive, &sep()?, &quit])
+    Menu::with_items(
+        handle,
+        &[
+            &status,
+            &sep()?,
+            &sync,
+            &pause,
+            &sep()?,
+            &open,
+            &drive,
+            &sep()?,
+            &quit,
+        ],
+    )
 }
 
 pub fn create(handle: &AppHandle) -> tauri::Result<()> {
@@ -62,7 +83,9 @@ pub fn create(handle: &AppHandle) -> tauri::Result<()> {
             let shell = handle.state::<Shell>();
             match event.id().as_ref() {
                 "sync" => shell.app.sync_all(),
-                "pause" => shell.app.pause_all(Some(std::time::Duration::from_secs(3600))),
+                "pause" => shell
+                    .app
+                    .pause_all(Some(std::time::Duration::from_secs(3600))),
                 "resume" => shell.app.resume_all(),
                 "open" => crate::show_window(handle, None),
                 "drive" => {
