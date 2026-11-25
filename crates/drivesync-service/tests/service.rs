@@ -703,6 +703,29 @@ fn the_overall_state_and_recent_files() {
 }
 
 #[test]
+fn files_deleted_in_drive_are_counted_in_the_recycle_folder() {
+    let r = rig();
+    let local = mk(&r.folders, "Recycled");
+    std::fs::write(local.join("a.txt"), "AAA").unwrap();
+    std::fs::write(local.join("b.txt"), "B").unwrap();
+    let pair = add(&r.app, local.clone(), None).unwrap();
+    r.app.run_pair(&pair.id, Trigger::User, &|_| {});
+    let empty = r.app.recycled(&pair.id).unwrap();
+    assert_eq!((empty.files, empty.bytes, empty.complete), (0, 0, true));
+
+    let a = r.drive.children(&pair.drive_folder_id)["a.txt"].clone();
+    r.drive.set_trashed(&a, true);
+    r.app.run_pair(&pair.id, Trigger::User, &|_| {});
+    assert!(!local.join("a.txt").exists());
+    let kept = r.app.recycled(&pair.id).unwrap();
+    assert_eq!(
+        (kept.files, kept.bytes),
+        (1, 3),
+        "the deleted file, kept here"
+    );
+}
+
+#[test]
 fn storage_is_asked_of_drive_and_kept_for_a_while() {
     let r = rig();
     let local = mk(&r.folders, "Big");

@@ -501,6 +501,22 @@ pub async fn storage(shell: State<'_, Shell>) -> Res<StorageView> {
     .await
 }
 
+/// What a folder's recycle folder holds.
+#[tauri::command]
+pub async fn recycled(shell: State<'_, Shell>, args: FolderArgs) -> Res<FolderSummaryView> {
+    let app = shell.app.clone();
+    blocking(move || {
+        let s = app.recycled(&args.id).map_err(|e| e.message)?;
+        Ok(FolderSummaryView {
+            files: s.files,
+            folders: s.folders,
+            bytes: s.bytes,
+            complete: s.complete,
+        })
+    })
+    .await
+}
+
 #[tauri::command]
 pub fn take_page(shell: State<'_, Shell>) -> Option<String> {
     shell.pending_page.lock().unwrap().take()

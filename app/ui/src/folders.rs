@@ -446,6 +446,20 @@ fn Attention(folder: FolderView) -> impl IntoView {
 #[component]
 fn Overview(id: String, detail: RwSignal<Option<FolderDetail>>) -> impl IntoView {
     let c = ctx();
+    let recycled: RwSignal<Option<FolderSummaryView>> = RwSignal::new(None);
+    {
+        let id = id.clone();
+        Effect::new(move |_| {
+            c.tick.get();
+            let id = id.clone();
+            spawn_local(async move {
+                if let Ok(s) = api::invoke(cmd::RECYCLED, &FolderArgs { id }).await {
+                    recycled.set(Some(s));
+                }
+            });
+        });
+    }
+    let recycle_id = id.clone();
     let live = move || {
         c.state
             .get()
@@ -497,6 +511,55 @@ fn Overview(id: String, detail: RwSignal<Option<FolderDetail>>) -> impl IntoView
                     }
                 })
         }}
+        <h3 class="section">"Deleted files"</h3>
+        <div class="group">
+            <div class="row">
+                {icon(icons::DELETE)}
+                <span class="row-main">
+                    <span>"Deleted in Google Drive"</span>
+                    <span class="quiet">
+                        {move || match recycled.get() {
+                            Some(s) if s.files > 0 => format!(
+                                "{} {} ({}) kept on this computer in the folder's .drivesync-recycle folder",
+                                format_count(s.files),
+                                if s.files == 1 { "file" } else { "files" },
+                                format_size(s.bytes),
+                            ),
+                            _ => "Kept on this computer in the folder's .drivesync-recycle folder. Nothing there now.".to_string(),
+                        }}
+                    </span>
+                </span>
+                {move || {
+                    let id = recycle_id.clone();
+                    recycled
+                        .get()
+                        .filter(|s| s.files > 0)
+                        .map(|_| {
+                            view! {
+                                <button
+                                    class="text-button"
+                                    on:click=move |_| {
+                                        let id = id.clone();
+                                        c.act(async move {
+                                            api::invoke(cmd::REVEAL, &RevealArgs { id, path: Some(".drivesync-recycle".into()) }).await
+                                        })
+                                    }
+                                >
+                                    "Show"
+                                </button>
+                            }
+                        })
+                }}
+            </div>
+            <div class="row">
+                {icon(icons::CLOUD_DONE)}
+                <span class="row-main">
+                    <span>"Deleted on this computer"</span>
+                    <span class="quiet">"Go to Google Drive's trash, which keeps them for 30 days."</span>
+                </span>
+                <button class="text-button" on:click=|_| crate::pages::open_url(DRIVE_TRASH_URL)>"Drive's trash"</button>
+            </div>
+        </div>
         <h3 class="section">"Recent activity"</h3>
         {move || {
             let items = detail.get().map(|d| d.activity).unwrap_or_default();

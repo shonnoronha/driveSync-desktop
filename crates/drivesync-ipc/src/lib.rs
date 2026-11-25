@@ -48,6 +48,8 @@ pub mod cmd {
     /// The page a new window should open on (a notification was clicked while no window was open), once.
     pub const TAKE_PAGE: &str = "take_page";
     pub const STORAGE: &str = "storage";
+    /// What a folder's recycle folder holds (`FolderArgs` → `FolderSummaryView`).
+    pub const RECYCLED: &str = "recycled";
     pub const QUIT: &str = "quit";
 }
 

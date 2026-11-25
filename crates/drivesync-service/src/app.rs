@@ -15,7 +15,7 @@ use drivesync_drive::{
     AuthProvider, DriveClient, DriveRemoteStore, DriveSyncFolders, FolderStatus, PairFolder,
     StorageQuota,
 };
-use drivesync_local::{FsLocalStore, PairWatcher, WatchError, volume_id};
+use drivesync_local::{FolderSummary, FsLocalStore, PairWatcher, WatchError, volume_id};
 
 use crate::runner::{PairRunner, RunResult, SyncStores};
 use crate::scheduler::{Host, Scheduler, SchedulerConfig, Trigger};
@@ -1127,6 +1127,23 @@ impl App {
 
     pub fn is_watching(&self, pair_id: &str) -> bool {
         self.watchers.lock().unwrap().contains_key(pair_id)
+    }
+
+    /// What the pair's recycle folder holds: files deleted on the other side, kept on this computer.
+    pub fn recycled(&self, pair_id: &str) -> StoreResult<FolderSummary> {
+        let pair = self
+            .db
+            .pair(pair_id)?
+            .ok_or_else(|| StoreError::io("This folder is no longer synced"))?;
+        let recycle = Path::new(&pair.local_path).join(drivesync_core::plan::RECYCLE_FOLDER);
+        if !recycle.is_dir() {
+            return Ok(FolderSummary {
+                complete: true,
+                ..FolderSummary::default()
+            });
+        }
+        drivesync_local::summarize(&recycle, 100_000, Duration::from_secs(2))
+            .map_err(|e| StoreError::io(format!("The recycle folder can't be read: {e}")))
     }
 
     /// Linux's limit on watched folders stopped this pair's folder being (fully) watched.

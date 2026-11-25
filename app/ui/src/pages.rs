@@ -325,7 +325,7 @@ pub fn ActivityPage() -> impl IntoView {
     }
 }
 
-fn open_url(url: &'static str) {
+pub fn open_url(url: &'static str) {
     ctx().act(async move {
         api::invoke(
             cmd::OPEN_URL,

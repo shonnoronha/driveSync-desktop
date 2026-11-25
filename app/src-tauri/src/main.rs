@@ -174,6 +174,7 @@ fn main() {
             commands::folder_summary,
             commands::take_page,
             commands::storage,
+            commands::recycled,
             commands::quit,
         ])
         .setup(move |tauri_app| {
