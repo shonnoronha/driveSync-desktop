@@ -398,43 +398,74 @@ pub mod badge {
 }
 
 pub mod notify {
-    use drivesync_service::{NoticeKind, Notifier};
+    use std::sync::Arc;
 
-    /// Desktop notifications. Shown from a background thread, never blocking a sync.
+    #[cfg(target_os = "linux")]
+    use drivesync_service::NoticeKind;
+    use drivesync_service::{Notice, Notifier};
+
+    /// What to do when the user clicks a notification.
+    pub type ClickHandler = Arc<dyn Fn(&Notice) + Send + Sync>;
+
+    /// Desktop notifications. Shown from a background thread, never blocking a sync. On Linux a click calls the
+    /// click handler (the thread waits until the notification is clicked or closed).
     pub struct DesktopNotifier {
         app_name: String,
+        on_click: Option<ClickHandler>,
     }
 
     impl DesktopNotifier {
         pub fn new(app_name: &str) -> Self {
             DesktopNotifier {
                 app_name: app_name.into(),
+                on_click: None,
             }
+        }
+
+        /// Called from a background thread when the user clicks a notification.
+        pub fn on_click(mut self, handler: impl Fn(&Notice) + Send + Sync + 'static) -> Self {
+            self.on_click = Some(Arc::new(handler));
+            self
         }
     }
 
     impl Notifier for DesktopNotifier {
-        fn notify(&self, kind: NoticeKind, title: &str, body: &str) {
-            let (app, title, body) = (self.app_name.clone(), title.to_string(), body.to_string());
+        fn notify(&self, notice: Notice) {
+            let app = self.app_name.clone();
+            let on_click = self.on_click.clone();
             std::thread::spawn(move || {
                 let mut n = notify_rust::Notification::new();
                 n.appname(&app)
-                    .summary(&title)
-                    .body(&body)
+                    .summary(&notice.title)
+                    .body(&notice.body)
                     .icon("drive-sync");
                 #[cfg(target_os = "linux")]
                 {
-                    let urgency = match kind {
+                    let urgency = match notice.kind {
                         NoticeKind::NeedsAttention => notify_rust::Urgency::Critical,
                         NoticeKind::Conflicts => notify_rust::Urgency::Normal,
                         NoticeKind::Errors | NoticeKind::Info => notify_rust::Urgency::Low,
                     };
                     n.urgency(urgency);
+                    if on_click.is_some() {
+                        // The "default" action is what a click on the notification itself invokes.
+                        n.action("default", "Open");
+                    }
                 }
-                #[cfg(not(target_os = "linux"))]
-                let _ = kind;
-                if let Err(e) = n.show() {
-                    tracing::warn!("notification failed: {e}");
+                match n.show() {
+                    #[cfg(target_os = "linux")]
+                    Ok(handle) => {
+                        if let Some(on_click) = on_click {
+                            handle.wait_for_action(|action| {
+                                if action == "default" {
+                                    on_click(&notice);
+                                }
+                            });
+                        }
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    Ok(_) => drop(on_click),
+                    Err(e) => tracing::warn!("notification failed: {e}"),
                 }
             });
         }

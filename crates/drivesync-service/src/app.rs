@@ -43,9 +43,19 @@ pub enum NoticeKind {
     Info,
 }
 
+/// One desktop notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub kind: NoticeKind,
+    pub title: String,
+    pub body: String,
+    /// The folder it is about, so clicking it can open that folder.
+    pub pair_id: Option<String>,
+}
+
 /// Desktop notifications. Called only when something changed, never every run.
 pub trait Notifier: Send + Sync {
-    fn notify(&self, kind: NoticeKind, title: &str, body: &str);
+    fn notify(&self, notice: Notice);
 }
 
 /// Network facts from the OS (NetworkManager on Linux).
@@ -367,12 +377,17 @@ impl App {
         *self.network.lock().unwrap() = Some(network);
     }
 
-    fn notify(&self, kind: NoticeKind, title: &str, body: &str) {
+    fn notify(&self, kind: NoticeKind, title: &str, body: &str, pair_id: Option<&str>) {
         if !self.settings().notifications {
             return;
         }
         if let Some(n) = self.notifier.lock().unwrap().clone() {
-            n.notify(kind, title, body);
+            n.notify(Notice {
+                kind,
+                title: title.into(),
+                body: body.into(),
+                pair_id: pair_id.map(String::from),
+            });
         }
     }
 
@@ -810,6 +825,7 @@ impl App {
             NoticeKind::Info,
             "Drive Sync is still syncing",
             "It keeps running in the tray. Quit it from the tray menu.",
+            None,
         );
     }
 
@@ -849,6 +865,7 @@ impl App {
                     NoticeKind::NeedsAttention,
                     &format!("{} needs attention", after.name),
                     after.status_detail.as_deref().unwrap_or(""),
+                    Some(&after.id),
                 );
             }
             PairStatus::Error if changed => {
@@ -856,6 +873,7 @@ impl App {
                     NoticeKind::Errors,
                     &format!("Some files in {} didn't sync", after.name),
                     "They will be retried on the next sync.",
+                    Some(&after.id),
                 );
             }
             _ => {}
@@ -873,6 +891,7 @@ impl App {
                     NoticeKind::Conflicts,
                     &format!("Conflicts in {}", after.name),
                     &format!("{pending} files changed on both sides. Nothing was lost."),
+                    Some(&after.id),
                 );
             }
         }

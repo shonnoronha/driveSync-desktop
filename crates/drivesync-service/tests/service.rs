@@ -198,11 +198,12 @@ struct Rig {
 }
 
 #[derive(Default)]
-struct Notices(Mutex<Vec<(NoticeKind, String)>>);
+struct Notices(Mutex<Vec<(NoticeKind, String)>>, Mutex<Vec<Option<String>>>);
 
 impl Notifier for Notices {
-    fn notify(&self, kind: NoticeKind, title: &str, _body: &str) {
-        self.0.lock().unwrap().push((kind, title.into()));
+    fn notify(&self, notice: Notice) {
+        self.0.lock().unwrap().push((notice.kind, notice.title));
+        self.1.lock().unwrap().push(notice.pair_id);
     }
 }
 
@@ -401,6 +402,11 @@ fn a_vanished_folder_needs_attention_and_notifies_once() {
         notices.0.lock().unwrap().len(),
         1,
         "notified once, not every run"
+    );
+    assert_eq!(
+        *notices.1.lock().unwrap(),
+        [Some(pair.id.clone())],
+        "the notice names its folder, so a click can open it"
     );
     assert!(
         r.drive

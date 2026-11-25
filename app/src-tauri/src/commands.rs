@@ -20,6 +20,8 @@ pub struct Shell {
     pub sign_in: Mutex<Option<CancelFlag>>,
     /// The desktop's light/dark preference, kept current by the appearance watcher.
     pub system_dark: Mutex<Option<bool>>,
+    /// The page a window that is still loading should open on.
+    pub pending_page: Mutex<Option<String>>,
 }
 
 type Res<T> = Result<T, String>;
@@ -480,6 +482,11 @@ pub async fn export_logs(
         Ok(Some(dest.display().to_string()))
     })
     .await
+}
+
+#[tauri::command]
+pub fn take_page(shell: State<'_, Shell>) -> Option<String> {
+    shell.pending_page.lock().unwrap().take()
 }
 
 #[tauri::command]

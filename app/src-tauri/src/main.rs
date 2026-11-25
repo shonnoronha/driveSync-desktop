@@ -14,20 +14,27 @@ use drivesync_ipc::{EVENT_ADD_FOLDER, EVENT_NAVIGATE, EVENT_PROGRESS, EVENT_STAT
 use drivesync_platform::network::SystemNetwork;
 use drivesync_platform::notify::DesktopNotifier;
 use drivesync_platform::power::SystemPower;
-use drivesync_service::{App, Event};
+use drivesync_service::{App, Event, Notice, NoticeKind};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 use commands::Shell;
 
 pub const MAIN_WINDOW: &str = "main";
 
-/// Shows the window, creating it when it was closed (or never opened).
+/// Shows the window on `page`, creating the window when it was closed (or never opened).
 pub fn show_window(handle: &AppHandle, page: Option<&str>) {
     if let Some(w) = handle.get_webview_window(MAIN_WINDOW) {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        if let Some(page) = page {
+            let _ = handle.emit(EVENT_NAVIGATE, page);
+        }
     } else {
+        // A new window can't hear events until its page has loaded: it asks for the page instead.
+        if let Some(shell) = handle.try_state::<Shell>() {
+            *shell.pending_page.lock().unwrap() = page.map(String::from);
+        }
         let built = WebviewWindowBuilder::new(handle, MAIN_WINDOW, WebviewUrl::default())
             .title("Drive Sync")
             .inner_size(1000.0, 680.0)
@@ -35,11 +42,16 @@ pub fn show_window(handle: &AppHandle, page: Option<&str>) {
             .build();
         if let Err(e) = built {
             tracing::error!("can't open the window: {e}");
-            return;
         }
     }
-    if let Some(page) = page {
-        let _ = handle.emit(EVENT_NAVIGATE, page);
+}
+
+/// Where a clicked notification leads: the folder it is about, or the conflicts.
+fn notice_page(notice: &Notice) -> Option<String> {
+    match (notice.kind, &notice.pair_id) {
+        (NoticeKind::Conflicts, _) => Some("conflicts".into()),
+        (_, Some(id)) => Some(drivesync_ipc::folder_page(id)),
+        _ => None,
     }
 }
 
@@ -92,7 +104,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    app.set_notifier(Arc::new(DesktopNotifier::new("Drive Sync")));
     app.set_network(Arc::new(SystemNetwork::new()));
     app.set_power(Arc::new(SystemPower::new()));
     let service = app.clone();
@@ -133,6 +144,7 @@ fn main() {
             app: app.clone(),
             sign_in: Mutex::new(None),
             system_dark: Mutex::new(drivesync_platform::appearance::prefers_dark()),
+            pending_page: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
@@ -160,10 +172,15 @@ fn main() {
             commands::export_logs,
             commands::open_logs,
             commands::folder_summary,
+            commands::take_page,
             commands::quit,
         ])
         .setup(move |tauri_app| {
             let handle = tauri_app.handle().clone();
+            let clicked = handle.clone();
+            app.set_notifier(Arc::new(DesktopNotifier::new("Drive Sync").on_click(
+                move |notice| show_window(&clicked, notice_page(notice).as_deref()),
+            )));
             tray::create(&handle)?;
             let events = handle.clone();
             app.subscribe(move |event| match event {

@@ -93,6 +93,21 @@ fn apply_theme(state: &AppState) {
     }
 }
 
+/// Opens a page by its name from the shell: "conflicts", "activity", "settings", "folder:<id>", or Folders.
+fn go(c: Ctx, page: &str) {
+    if let Some(id) = page.strip_prefix("folder:") {
+        c.page.set(Page::Folders);
+        c.selected.set(Some(id.to_string()));
+        return;
+    }
+    c.page.set(match page {
+        "conflicts" => Page::Conflicts,
+        "activity" => Page::Activity,
+        "settings" => Page::Settings,
+        _ => Page::Folders,
+    });
+}
+
 /// Why background syncs wait, for the sidebar and the Folders header.
 pub fn waiting_text(why: &str) -> &'static str {
     match why {
@@ -243,13 +258,12 @@ fn App() -> impl IntoView {
             c.adding.set(true);
         }
     });
-    api::listen::<String>(EVENT_NAVIGATE, move |page| {
-        c.page.set(match page.as_str() {
-            "conflicts" => Page::Conflicts,
-            "activity" => Page::Activity,
-            "settings" => Page::Settings,
-            _ => Page::Folders,
-        });
+    api::listen::<String>(EVENT_NAVIGATE, move |page| go(c, &page));
+    // Opened from a notification: the shell kept the page for this window.
+    spawn_local(async move {
+        if let Ok(Some(page)) = api::invoke0::<Option<String>>(cmd::TAKE_PAGE).await {
+            go(c, &page);
+        }
     });
     Effect::new(move |_| {
         if let Some(s) = c.state.get() {

@@ -7,7 +7,7 @@ pub mod runner;
 pub mod scheduler;
 
 pub use app::{
-    AddPair, App, DriveFolderChoice, Event, NetworkStatus, NoticeKind, Notifier, Overall,
+    AddPair, App, DriveFolderChoice, Event, NetworkStatus, Notice, NoticeKind, Notifier, Overall,
     PowerStatus, RecentFile, WaitReason,
 };
 pub use runner::{PairRunner, RunResult, SyncStores};

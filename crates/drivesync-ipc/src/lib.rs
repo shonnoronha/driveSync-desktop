@@ -9,8 +9,13 @@ use serde::{Deserialize, Serialize};
 
 pub const EVENT_STATE: &str = "state-changed";
 pub const EVENT_PROGRESS: &str = "progress";
-/// Asks the UI to open a page ("folders", "conflicts", "activity", "settings").
+/// Asks the UI to open a page ("folders", "conflicts", "activity", "settings", or [`folder_page`]).
 pub const EVENT_NAVIGATE: &str = "navigate";
+
+/// The page of one folder, for [`EVENT_NAVIGATE`] and [`cmd::TAKE_PAGE`].
+pub fn folder_page(id: &str) -> String {
+    format!("folder:{id}")
+}
 /// A folder was dropped on the window: the payload is its path, for "Add folder".
 pub const EVENT_ADD_FOLDER: &str = "add-folder";
 
@@ -40,6 +45,8 @@ pub mod cmd {
     pub const EXPORT_LOGS: &str = "export_logs";
     pub const OPEN_LOGS: &str = "open_logs";
     pub const FOLDER_SUMMARY: &str = "folder_summary";
+    /// The page a new window should open on (a notification was clicked while no window was open), once.
+    pub const TAKE_PAGE: &str = "take_page";
     pub const QUIT: &str = "quit";
 }
 
