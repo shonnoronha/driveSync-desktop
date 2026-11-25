@@ -1,0 +1,16 @@
+{
+  "about": "Private folders, format v1 (docs/PRIVATE-FOLDERS.md). Every implementation must reproduce the phrase, public key and vault id, open sealed_meta and decrypt age_file.",
+  "age_file": {
+    "base64": "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBhZzNNaGFjMWQzSkh1bEpib0xiMjZRaHkwUmdTSjNSeDRaeE9sYjI2ekFNCkNQMFg5MS91NFY2MGJRWXFGV05hcEdwbkM4ajN6V3NJUmkzb1FsRWJkam8KLT4gWmVlJG1jLWdyZWFzZSBeVDMsPwpwZU56Zm9vCi0tLSA5MEVkRGZPTDZXZWFzVWFkZXNka3QvaEdWY2ZlZ3NzSjZtUVc1Mzl0MktZChoxNODyPXIH9kTZKG1bBZJyIzJDnTNT2LrArEgxTcLHLCGmVnCEg/icdoqKIMxobJqUwn3IeIulrivWZb6Na9ncJfyHnSU=",
+    "plaintext": "Drive Sync private folder test vector\n"
+  },
+  "age_public_key": "age1gsus8txck2jw9ghdt7nl9ckt0w3nr5apval3e77v0xxcare8adesqjdrqp",
+  "master_secret_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "phrase": "abandon amount liar amount expire adjust cage candy arch gather drum bullet absurd math era live bid rhythm alien crouch range attend journey unaware",
+  "sealed_meta": {
+    "md5_hex": "9e107d9d372bb6826bd81d3542a419d6",
+    "size": 43,
+    "value": "QqJXfs1yOMHyqdD0sHnBOkDvKHT95RY99XV8laBFkCaWJTMbsTB0UlPDlVMQTXNlMUc8EhNu1UU7maYV32M25g"
+  },
+  "vault_id": "33fbbf981442da345af15099450e370b"
+}
