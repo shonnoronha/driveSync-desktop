@@ -262,22 +262,21 @@ pub fn ActivityRow(item: ActivityView, show_folder: bool) -> impl IntoView {
 
 #[component]
 pub fn ActivityPage() -> impl IntoView {
+    const PAGE: usize = 300;
     let c = ctx();
     let items: RwSignal<Vec<ActivityView>> = RwSignal::new(vec![]);
     let filter = RwSignal::new(String::new());
     let only_problems = RwSignal::new(false);
+    let folder: RwSignal<Option<String>> = RwSignal::new(None);
+    let limit = RwSignal::new(PAGE);
     Effect::new(move |_| {
         c.tick.get();
+        let args = ActivityArgs {
+            folder_id: folder.get(),
+            limit: limit.get(),
+        };
         spawn_local(async move {
-            if let Ok(list) = api::invoke::<_, Vec<ActivityView>>(
-                cmd::ACTIVITY,
-                &ActivityArgs {
-                    folder_id: None,
-                    limit: 500,
-                },
-            )
-            .await
-            {
+            if let Ok(list) = api::invoke::<_, Vec<ActivityView>>(cmd::ACTIVITY, &args).await {
                 items.set(list);
             }
         });
@@ -287,6 +286,32 @@ pub fn ActivityPage() -> impl IntoView {
             <header class="page-header">
                 <h1>"Activity"</h1>
                 <div class="actions">
+                    <select
+                        aria-label="Folder"
+                        on:change=move |ev| {
+                            let v = event_target_value(&ev);
+                            folder.set(Some(v).filter(|v| !v.is_empty()));
+                            limit.set(PAGE);
+                        }
+                    >
+                        <option value="" selected=move || folder.get().is_none()>"All folders"</option>
+                        {move || {
+                            c.state
+                                .get()
+                                .map(|s| s.folders)
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|f| {
+                                    let id = f.id.clone();
+                                    view! {
+                                        <option value=f.id.clone() selected=move || folder.get().as_deref() == Some(id.as_str())>
+                                            {f.name}
+                                        </option>
+                                    }
+                                })
+                                .collect_view()
+                        }}
+                    </select>
                     <label class="switch-row compact">
                         <input type="checkbox" prop:checked=move || only_problems.get() on:change=move |ev| only_problems.set(event_target_checked(&ev)) />
                         <span>"Only problems"</span>
@@ -297,8 +322,9 @@ pub fn ActivityPage() -> impl IntoView {
             {move || {
                 let f = filter.get().to_lowercase();
                 let problems = only_problems.get();
-                let list: Vec<ActivityView> = items
-                    .get()
+                let all = items.get();
+                let more = all.len() >= limit.get();
+                let list: Vec<ActivityView> = all
                     .into_iter()
                     .filter(|a| !problems || matches!(a.kind.as_str(), "failed" | "conflict" | "paused" | "waiting_for_confirmation"))
                     .filter(|a| {
@@ -308,18 +334,48 @@ pub fn ActivityPage() -> impl IntoView {
                             || a.detail.as_deref().unwrap_or("").to_lowercase().contains(&f)
                     })
                     .collect();
-                if list.is_empty() {
-                    view! {
+                if list.is_empty() && !more {
+                    return view! {
                         <div class="empty">
                             <span class="cookie">{icon(icons::HISTORY)}</span>
                             <p>"Nothing here yet."</p>
                         </div>
                     }
-                        .into_any()
-                } else {
-                    view! { <div class="group">{list.into_iter().map(|a| view! { <ActivityRow item=a show_folder=true /> }).collect_view()}</div> }
-                        .into_any()
+                        .into_any();
                 }
+                // One group per day, newest first (the list arrives newest first).
+                let mut days: Vec<(String, Vec<ActivityView>)> = vec![];
+                for a in list {
+                    let day = api::day(a.time);
+                    match days.last_mut() {
+                        Some((d, group)) if *d == day => group.push(a),
+                        _ => days.push((day, vec![a])),
+                    }
+                }
+                view! {
+                    {days
+                        .into_iter()
+                        .map(|(day, group)| {
+                            view! {
+                                <h3 class="section">{day}</h3>
+                                <div class="group">
+                                    {group.into_iter().map(|a| view! { <ActivityRow item=a show_folder=folder.get_untracked().is_none() /> }).collect_view()}
+                                </div>
+                            }
+                        })
+                        .collect_view()}
+                    {more
+                        .then(|| {
+                            view! {
+                                <div class="actions end">
+                                    <button class="tonal-button" on:click=move |_| limit.update(|l| *l += PAGE)>
+                                        "Show older"
+                                    </button>
+                                </div>
+                            }
+                        })}
+                }
+                    .into_any()
             }}
         </section>
     }

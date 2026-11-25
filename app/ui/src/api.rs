@@ -117,6 +117,24 @@ pub fn clock(ms: i64) -> String {
         .unwrap_or_default()
 }
 
+/// "Today", "Yesterday", or a date like "Monday 23 November 2026", for grouping by day.
+pub fn day(ms: i64) -> String {
+    let d = js_sys::Date::new(&JsValue::from_f64(ms as f64));
+    let today = js_sys::Date::new_0();
+    let yesterday = js_sys::Date::new(&JsValue::from_f64(today.get_time() - 86_400_000.0));
+    if d.to_date_string() == today.to_date_string() {
+        return "Today".into();
+    }
+    if d.to_date_string() == yesterday.to_date_string() {
+        return "Yesterday".into();
+    }
+    let opts = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&opts, &"dateStyle".into(), &"full".into());
+    d.to_locale_date_string("default", &opts)
+        .as_string()
+        .unwrap_or_default()
+}
+
 /// "in under a minute", "in 12 min", or "at 15:30" for a time ahead.
 pub fn until(ms: i64) -> String {
     let left = (ms - now_ms()).max(0) / 1000;
