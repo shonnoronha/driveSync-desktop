@@ -1,0 +1,67 @@
+# Version tags (vX.Y.Z) build the Linux packages and publish them as a DRAFT GitHub Release for review.
+#
+# Secrets (Settings → Secrets and variables → Actions):
+#   DRIVESYNC_DESKTOP_CLIENT_ID      the Google OAuth "Desktop app" client id (sign-in does not work without it)
+#   DRIVESYNC_DESKTOP_CLIENT_SECRET  its secret (not treated as confidential by Google, but still never committed)
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 4
+      DRIVESYNC_DESKTOP_CLIENT_ID: ${{ secrets.DRIVESYNC_DESKTOP_CLIENT_ID }}
+      DRIVESYNC_DESKTOP_CLIENT_SECRET: ${{ secrets.DRIVESYNC_DESKTOP_CLIENT_SECRET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Rust toolchain (from rust-toolchain.toml)
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libsecret-1-dev libxdo-dev rpm
+
+      - name: Build tools
+        run: |
+          curl -fsSL https://github.com/trunk-rs/trunk/releases/latest/download/trunk-x86_64-unknown-linux-musl.tar.gz | tar -xz -C /usr/local/bin
+          cargo install tauri-cli --version "^2" --locked
+
+      - name: Tests
+        run: cargo test # the crates; the shell is checked by the bundle build below
+
+      - name: Build AppImage, deb and rpm
+        working-directory: app/src-tauri
+        run: cargo tauri build
+
+      - name: Checksums
+        run: |
+          mkdir -p out
+          find target/release/bundle \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) -exec cp {} out/ \;
+          cd out && sha256sum * > SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux-packages
+          path: out/
+          if-no-files-found: error
+
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@40c2ca6ddd77ba2a30bbea8f67409c0f76868d67 # v3
+        with:
+          draft: true
+          generate_release_notes: true
+          files: out/*

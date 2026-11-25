@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.drivesync.desktop</id>
+  <name>Drive Sync</name>
+  <summary>Two-way sync between folders on this computer and Google Drive</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <description>
+    <p>
+      Drive Sync keeps chosen folders on this computer in two-way sync with folders inside Drive Sync in your
+      Google Drive: the same folders the Drive Sync Android app uses, so your phone and your computer stay in step.
+    </p>
+    <ul>
+      <li>A missing or unplugged folder pauses syncing instead of deleting anything.</li>
+      <li>When a file changed on both sides, both versions are kept.</li>
+      <li>Deletes go to Google Drive's trash or a local recycle folder; a large deletion asks first.</li>
+      <li>No account of ours and no server in the middle: only your computer and your Google Drive.</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">drive-sync.desktop</launchable>
+  <categories>
+    <category>Utility</category>
+    <category>FileTools</category>
+  </categories>
+  <keywords>
+    <keyword>sync</keyword>
+    <keyword>google drive</keyword>
+    <keyword>backup</keyword>
+  </keywords>
+  <requires>
+    <internet>always</internet>
+  </requires>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0" date="2026-11-25" />
+  </releases>
+</component>

@@ -10,6 +10,33 @@ Android app's requirements document (`docs/PRD.md` in the Android repository).
 Kotlin, the engine is now ported to Rust and kept identical to the phone's through a shared conformance suite
 (section 2.4).*
 
+## Status (2026-11-25)
+
+| Milestone | State |
+| --- | --- |
+| D0 spikes | Not run. S1 (Drive visibility across clients) waits for the Desktop OAuth client |
+| D1 shared conformance suite (Android repo) | Not started. Instead, every Kotlin planner and engine test was ported to Rust one to one |
+| D2 workspace + CI | Done (`ci.yml`, `release.yml`) |
+| D3–D4 engine port | Done: `drivesync-core`, 203 tests ported from the phone |
+| D5 local store | Done: `drivesync-local` (std::fs store, recycle folder, unmounted-volume check, watcher) |
+| D6 auth + Drive + headless sync | Done: `drivesync-auth`, `drivesync-drive` (tested against an in-memory fake Drive), `drivesync` CLI |
+| D7 storage | Done: `drivesync-db` (SQLite, settings, app folders) |
+| D8 service | Done: `drivesync-service` (runner, scheduler, watchers, notifications on change) |
+| D9 shell + platform | Code written (`app/src-tauri`, `drivesync-platform`); the shell is not compiled yet (needs the WebKitGTK dev packages) |
+| D10 UI | Done (`app/ui`, Leptos); builds with trunk |
+| D11 packaging | Config written (Tauri bundler, AppStream metainfo, icons); not built yet |
+| D12–D14 | Not started |
+
+Deviations from the plan below:
+- The engine's store traits are **synchronous**; each pair runs on its own worker thread. No async runtime is
+  needed in the engine or the service.
+- The **HTTP client** is reqwest's blocking client behind a small `Transport` trait, which the fake Drive also
+  implements.
+- **OAuth** is implemented by hand (PKCE, loopback listener, token refresh) instead of with the `oauth2` crate.
+- **Desktop junk files** (`.DS_Store`, `.~lock.*#`, editor swap files) are skipped by the local scanner, not by the
+  engine's ignore rules, until the shared rules change on the phone side.
+- **Updates**: no in-app updater yet; releases are drafts on GitHub.
+
 ---
 
 ## 1. Goal and scope
