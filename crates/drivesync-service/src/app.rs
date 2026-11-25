@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use drivesync_auth::{Account, ClientConfig, GoogleAuth, KeyringStore, TokenStore};
 use drivesync_core::*;
@@ -14,7 +14,7 @@ use drivesync_db::*;
 use drivesync_drive::{
     AuthProvider, DriveClient, DriveRemoteStore, DriveSyncFolders, FolderStatus, PairFolder,
 };
-use drivesync_local::{FsLocalStore, PairWatcher, volume_id};
+use drivesync_local::{FsLocalStore, PairWatcher, WatchError, volume_id};
 
 use crate::runner::{PairRunner, RunResult, SyncStores};
 use crate::scheduler::{Host, Scheduler, SchedulerConfig, Trigger};
@@ -39,6 +39,8 @@ pub enum NoticeKind {
     NeedsAttention,
     Conflicts,
     Errors,
+    /// A one-time hint (the window closed but syncing goes on).
+    Info,
 }
 
 /// Desktop notifications. Called only when something changed, never every run.
@@ -49,6 +51,50 @@ pub trait Notifier: Send + Sync {
 /// Network facts from the OS (NetworkManager on Linux).
 pub trait NetworkStatus: Send + Sync {
     fn is_metered(&self) -> bool;
+}
+
+/// Power facts from the OS (UPower on Linux).
+pub trait PowerStatus: Send + Sync {
+    /// Running on a low battery that is not charging.
+    fn battery_low(&self) -> bool;
+}
+
+/// Why background syncing is waiting although it isn't paused ("Sync now" still runs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitReason {
+    Metered,
+    LowBattery,
+}
+
+/// The app's state in one word, for the tray icon and its status line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overall {
+    SignedOut,
+    NoFolders,
+    UpToDate,
+    Syncing {
+        folders: usize,
+    },
+    Paused,
+    Waiting(WaitReason),
+    /// Folders paused by a safety rule or waiting for a delete confirmation.
+    NeedsAttention {
+        folders: usize,
+    },
+    /// Folders where some files didn't sync.
+    Errors {
+        folders: usize,
+    },
+}
+
+/// A file the last syncs uploaded or downloaded (the tray's "Recent files").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentFile {
+    pub pair_id: String,
+    pub pair_name: String,
+    pub path: String,
+    pub downloaded: bool,
+    pub time: i64,
 }
 
 pub struct AddPair {
@@ -84,6 +130,9 @@ pub struct App {
     listeners: Mutex<Vec<Arc<dyn Fn(&Event) + Send + Sync>>>,
     notifier: Mutex<Option<Arc<dyn Notifier>>>,
     network: Mutex<Option<Arc<dyn NetworkStatus>>>,
+    power: Mutex<Option<Arc<dyn PowerStatus>>>,
+    /// Pairs whose folder couldn't be watched because Linux's watch limit was reached.
+    watch_limited: Mutex<HashSet<String>>,
     /// Watcher paths that arrived while their pair was syncing; checked once the run ends.
     pending_changes: Mutex<HashMap<String, Vec<PathBuf>>>,
     started: Mutex<bool>,
@@ -156,6 +205,10 @@ impl Host for AppHost {
             if let Some(paths) = pending {
                 app.files_changed(pair_id, paths);
             }
+            // A folder that couldn't be watched (back again, or the watch limit raised): try once more.
+            if !app.is_watching(pair_id) {
+                app.refresh_watchers();
+            }
             app.emit(&Event::RunFinished {
                 pair_id: pair_id.to_string(),
             });
@@ -164,14 +217,15 @@ impl Host for AppHost {
     }
 
     fn background_blocked(&self) -> bool {
-        self.0.upgrade().is_some_and(|a| {
-            a.settings().pause_on_metered
-                && a.network
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .is_some_and(|n| n.is_metered())
-        })
+        self.0
+            .upgrade()
+            .is_some_and(|a| a.waiting_reason().is_some())
+    }
+
+    fn on_pause_ended(&self) {
+        if let Some(app) = self.0.upgrade() {
+            app.emit(&Event::PausedChanged);
+        }
     }
 
     fn interval(&self) -> Duration {
@@ -250,6 +304,8 @@ impl App {
             listeners: Mutex::default(),
             notifier: Mutex::default(),
             network: Mutex::default(),
+            power: Mutex::default(),
+            watch_limited: Mutex::default(),
             pending_changes: Mutex::default(),
             started: Mutex::new(false),
             stopping: AtomicBool::new(false),
@@ -275,6 +331,36 @@ impl App {
 
     pub fn set_notifier(&self, notifier: Arc<dyn Notifier>) {
         *self.notifier.lock().unwrap() = Some(notifier);
+    }
+
+    pub fn set_power(&self, power: Arc<dyn PowerStatus>) {
+        *self.power.lock().unwrap() = Some(power);
+    }
+
+    /// Why background syncs are waiting right now, if they are (and not paused).
+    pub fn waiting_reason(&self) -> Option<WaitReason> {
+        let settings = self.settings();
+        if settings.pause_on_metered
+            && self
+                .network
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|n| n.is_metered())
+        {
+            return Some(WaitReason::Metered);
+        }
+        if settings.pause_on_low_battery
+            && self
+                .power
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|p| p.battery_low())
+        {
+            return Some(WaitReason::LowBattery);
+        }
+        None
     }
 
     pub fn set_network(&self, network: Arc<dyn NetworkStatus>) {
@@ -625,9 +711,14 @@ impl App {
 
     pub fn pause_all(&self, for_how_long: Option<Duration>) {
         if let Some(s) = self.scheduler.get() {
-            s.pause(for_how_long.map(|d| Instant::now() + d));
+            s.pause(for_how_long.map(|d| SystemTime::now() + d));
         }
         self.emit(&Event::PausedChanged);
+    }
+
+    /// When a timed pause ends; `None` when not paused, or paused until resumed.
+    pub fn paused_until(&self) -> Option<SystemTime> {
+        self.scheduler.get().and_then(|s| s.paused_until())
     }
 
     pub fn resume_all(&self) {
@@ -639,6 +730,87 @@ impl App {
 
     pub fn is_paused(&self) -> bool {
         self.scheduler.get().is_some_and(|s| s.is_paused())
+    }
+
+    /// Everything in one word, most urgent first: paused, syncing, needs attention, errors, waiting.
+    pub fn overall(&self) -> Overall {
+        if !self.is_signed_in() {
+            return Overall::SignedOut;
+        }
+        if self.is_paused() {
+            return Overall::Paused;
+        }
+        let pairs: Vec<SyncPair> = self
+            .pairs()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| p.enabled)
+            .collect();
+        let count = |f: &dyn Fn(&SyncPair) -> bool| pairs.iter().filter(|p| f(p)).count();
+        let syncing = count(&|p| self.is_syncing(&p.id));
+        let attention = count(&|p| {
+            matches!(
+                p.status,
+                PairStatus::NeedsAttention | PairStatus::WaitingForConfirmation
+            )
+        });
+        let errors = count(&|p| p.status == PairStatus::Error);
+        if syncing > 0 {
+            Overall::Syncing { folders: syncing }
+        } else if attention > 0 {
+            Overall::NeedsAttention { folders: attention }
+        } else if errors > 0 {
+            Overall::Errors { folders: errors }
+        } else if let Some(reason) = self.waiting_reason() {
+            Overall::Waiting(reason)
+        } else if pairs.is_empty() {
+            Overall::NoFolders
+        } else {
+            Overall::UpToDate
+        }
+    }
+
+    /// The latest uploaded or downloaded files, newest first, each file once.
+    pub fn recent_files(&self, limit: usize) -> Vec<RecentFile> {
+        let names: HashMap<String, String> = self
+            .pairs()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| (p.id, p.name))
+            .collect();
+        let mut seen = HashSet::new();
+        self.db
+            .recent_transfers(limit * 4)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|a| {
+                let name = names.get(&a.pair_id)?.clone();
+                let path = a.path?;
+                seen.insert((a.pair_id.clone(), path.clone()))
+                    .then_some(RecentFile {
+                        pair_id: a.pair_id,
+                        pair_name: name,
+                        path,
+                        downloaded: a.kind == ActivityKind::Downloaded,
+                        time: a.time,
+                    })
+            })
+            .take(limit)
+            .collect()
+    }
+
+    /// The user closed the window. The first time, while syncing goes on in the tray, a notification says so.
+    pub fn window_closed(&self) {
+        let settings = self.settings();
+        if !settings.keep_running_when_closed || settings.close_notice_shown {
+            return;
+        }
+        let _ = self.update_settings(|s| s.close_notice_shown = true);
+        self.notify(
+            NoticeKind::Info,
+            "Drive Sync is still syncing",
+            "It keeps running in the tray. Quit it from the tray menu.",
+        );
     }
 
     // ---- Running ----
@@ -754,6 +926,10 @@ impl App {
             .filter(|p| p.enabled)
             .map(|p| p.id.clone())
             .collect();
+        self.watch_limited
+            .lock()
+            .unwrap()
+            .retain(|id| wanted.contains(id));
         let mut watchers = self.watchers.lock().unwrap();
         watchers.retain(|id, w| {
             wanted.contains(id)
@@ -777,9 +953,12 @@ impl App {
                         app.files_changed(&id, paths);
                     }
                 },
-                move |e| {
-                    tracing::warn!("watcher for {id2}: {}", e.0);
+                move |e: WatchError| {
+                    tracing::warn!("watcher for {id2}: {}", e.message);
                     if let Some(app) = weak2.upgrade() {
+                        if e.limit_reached {
+                            app.watch_limited.lock().unwrap().insert(id2.clone());
+                        }
                         app.request(&id2, Trigger::FileChange);
                     }
                 },
@@ -787,9 +966,18 @@ impl App {
             match started {
                 Ok(w) => {
                     watchers.insert(p.id.clone(), w);
+                    self.watch_limited.lock().unwrap().remove(&p.id);
                 }
                 // Missing folder or watch limit reached: the periodic check still covers it.
-                Err(e) => tracing::warn!("can't watch {}: {}", p.local_path, e.0),
+                Err(e) => {
+                    tracing::warn!("can't watch {}: {}", p.local_path, e.message);
+                    let mut limited = self.watch_limited.lock().unwrap();
+                    if e.limit_reached {
+                        limited.insert(p.id.clone());
+                    } else {
+                        limited.remove(&p.id);
+                    }
+                }
             }
         }
     }
@@ -902,13 +1090,18 @@ impl App {
         self.watchers.lock().unwrap().contains_key(pair_id)
     }
 
-    /// The Files screen: every synced path with its kind, plus conflicts and skipped files.
+    /// Linux's limit on watched folders stopped this pair's folder being (fully) watched.
+    pub fn watch_limit_reached(&self, pair_id: &str) -> bool {
+        self.watch_limited.lock().unwrap().contains(pair_id)
+    }
+
+    /// The Files screen: every synced path with its kind and Drive id, plus conflicts and skipped files.
     pub fn files(
         &self,
         pair_id: &str,
-    ) -> StoreResult<(Vec<(String, bool)>, Vec<StoredConflict>, Vec<StoredSkip>)> {
+    ) -> StoreResult<(Vec<BaseFile>, Vec<StoredConflict>, Vec<StoredSkip>)> {
         Ok((
-            self.db.base_paths(pair_id)?,
+            self.db.base_files(pair_id)?,
             self.db.conflicts(Some(pair_id))?,
             self.db.skipped(pair_id)?,
         ))

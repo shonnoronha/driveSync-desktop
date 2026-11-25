@@ -6,8 +6,8 @@ pub mod recorder;
 pub mod settings;
 
 pub use db::{
-    Activity, ActivityKind, Db, PairStatus, SqliteBaseStore, StoredConflict, StoredSkip, SyncPair,
-    new_pair_id,
+    Activity, ActivityKind, BaseFile, Db, PairStatus, SqliteBaseStore, StoredConflict, StoredSkip,
+    SyncPair, new_pair_id,
 };
 pub use recorder::{SyncRecorder, describe_conflict, describe_pause, now_ms};
 pub use settings::{AppDirs, Settings, Theme, host_name};

@@ -90,6 +90,16 @@ pub fn folder(app: &App, p: &SyncPair, conflicts: &[StoredConflict]) -> FolderVi
         last_sync_at: p.last_sync_at,
         progress,
         watching: app.is_watching(&p.id),
+        watch_limit: app.watch_limit_reached(&p.id).then(|| {
+            let current = drivesync_local::inotify_watch_limit();
+            let wanted = current.map_or(524_288, |c| (c * 2).max(524_288));
+            WatchLimitView {
+                current,
+                command: format!(
+                    "echo fs.inotify.max_user_watches={wanted} | sudo tee /etc/sysctl.d/60-drive-sync.conf && sudo sysctl --system"
+                ),
+            }
+        }),
         pending_conflicts: conflicts
             .iter()
             .filter(|c| {
@@ -105,6 +115,8 @@ pub fn settings(s: &Settings) -> SettingsView {
         sync_interval_minutes: s.sync_interval_minutes,
         pause_on_metered: s.pause_on_metered,
         metered_supported: drivesync_platform::network::SystemNetwork::is_supported(),
+        pause_on_low_battery: s.pause_on_low_battery,
+        battery_supported: drivesync_platform::power::SystemPower::is_supported(),
         device_name: s.device_name.clone().unwrap_or_default(),
         device_name_default: drivesync_db::host_name(),
         log_retention_days: s.log_retention_days,
@@ -128,6 +140,7 @@ pub fn apply_settings(v: &SettingsView, s: &mut Settings) {
         drivesync_db::settings::MAX_INTERVAL_MINUTES,
     );
     s.pause_on_metered = v.pause_on_metered;
+    s.pause_on_low_battery = v.pause_on_low_battery;
     s.device_name = Some(v.device_name.trim().to_string()).filter(|d| !d.is_empty());
     s.log_retention_days = v.log_retention_days.max(1);
     s.start_on_login = v.start_on_login;

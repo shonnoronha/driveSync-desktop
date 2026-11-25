@@ -381,3 +381,33 @@ fn the_watcher_reports_changes_and_ignores_the_engines_own_files() {
     );
     assert_eq!(errors.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn a_folder_summary_counts_what_a_sync_would_see() {
+    let dir = TempDir::new().unwrap();
+    write(&dir, "a.txt", "12345");
+    write(&dir, "sub/b.txt", "123");
+    write(&dir, "sub/deeper/c.txt", "1");
+    write(&dir, ".DS_Store", "junk");
+    write(&dir, "sub/.d.txt.drivesync-part", "half");
+    write(&dir, ".drivesync-recycle/old.txt", "gone");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path().join("a.txt"), dir.path().join("link.txt")).unwrap();
+
+    let s = summarize(dir.path(), 1000, Duration::from_secs(10)).unwrap();
+    assert_eq!(
+        s,
+        FolderSummary {
+            files: 3,
+            folders: 2,
+            bytes: 9,
+            complete: true,
+        }
+    );
+
+    let capped = summarize(dir.path(), 2, Duration::from_secs(10)).unwrap();
+    assert!(!capped.complete, "stops at the entry limit");
+    assert!(capped.files + capped.folders <= 2);
+
+    assert!(summarize(&dir.path().join("missing"), 1000, Duration::from_secs(10)).is_err());
+}

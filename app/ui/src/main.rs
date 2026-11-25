@@ -67,17 +67,22 @@ pub fn icon(path: &'static str) -> impl IntoView {
     view! { <span class="icon" inner_html=icons::svg(path)></span> }
 }
 
-fn apply_theme(s: &SettingsView) {
+/// Light, dark or the desktop's preference. The web view's own `prefers-color-scheme` misses some desktops, so
+/// the shell passes the desktop's choice along when it knows it.
+fn apply_theme(state: &AppState) {
+    let s = &state.settings;
     let Some(root) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.document_element())
     else {
         return;
     };
-    let theme = match s.theme {
-        ThemeChoice::System => "system",
-        ThemeChoice::Light => "light",
-        ThemeChoice::Dark => "dark",
+    let theme = match (s.theme, state.system_dark) {
+        (ThemeChoice::System, Some(true)) => "dark",
+        (ThemeChoice::System, Some(false)) => "light",
+        (ThemeChoice::System, None) => "system",
+        (ThemeChoice::Light, _) => "light",
+        (ThemeChoice::Dark, _) => "dark",
     };
     let _ = root.set_attribute("data-theme", theme);
     let _ = root.set_attribute("data-black", if s.pure_black { "true" } else { "false" });
@@ -85,6 +90,15 @@ fn apply_theme(s: &SettingsView) {
         let _ = el
             .style()
             .set_property("--accent", &format!("#{:06x}", s.accent));
+    }
+}
+
+/// Why background syncs wait, for the sidebar and the Folders header.
+pub fn waiting_text(why: &str) -> &'static str {
+    match why {
+        "metered" => "Waiting: metered network",
+        "low_battery" => "Waiting: battery low",
+        _ => "Waiting",
     }
 }
 
@@ -140,11 +154,16 @@ fn Shell() -> impl IntoView {
             })
             .count();
         Some(if s.paused {
-            ("paused", "Paused".to_string())
+            match s.paused_until {
+                Some(t) => ("paused", format!("Paused until {}", api::clock(t))),
+                None => ("paused", "Paused".to_string()),
+            }
         } else if syncing > 0 {
             ("busy", format!("Syncing {syncing}…"))
         } else if attention > 0 {
             ("warn", format!("{attention} need attention"))
+        } else if let Some(why) = s.waiting.as_deref() {
+            ("paused", waiting_text(why).to_string())
         } else {
             ("ok", "Up to date".to_string())
         })
@@ -234,7 +253,7 @@ fn App() -> impl IntoView {
     });
     Effect::new(move |_| {
         if let Some(s) = c.state.get() {
-            apply_theme(&s.settings);
+            apply_theme(&s);
         }
     });
     // Keyboard: Ctrl+N add folder, Ctrl+R / F5 sync now, Ctrl+, settings, Ctrl+1..4 sections, Ctrl+Q quit.
@@ -269,11 +288,18 @@ fn App() -> impl IntoView {
     });
     on_cleanup(move || keys.remove());
 
+    // Which screen: rebuilt only when this changes, not on every state update (that would reset open tabs,
+    // filters and dialogs whenever a sync reports progress).
+    let screen = Memo::new(move |_| match c.state.get() {
+        None => 0,
+        Some(s) if !s.signed_in => 1,
+        Some(_) => 2,
+    });
     view! {
-        {move || match c.state.get() {
-            None => view! { <div class="loading">"Loading…"</div> }.into_any(),
-            Some(s) if !s.signed_in => view! { <pages::Onboarding /> }.into_any(),
-            Some(_) => view! { <Shell /> }.into_any(),
+        {move || match screen.get() {
+            0 => view! { <div class="loading">"Loading…"</div> }.into_any(),
+            1 => view! { <pages::Onboarding /> }.into_any(),
+            _ => view! { <Shell /> }.into_any(),
         }}
         {move || {
             c.toast

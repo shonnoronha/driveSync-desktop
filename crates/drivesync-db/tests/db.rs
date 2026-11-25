@@ -145,6 +145,61 @@ fn removing_a_pair_cascades_to_its_rows() {
 }
 
 #[test]
+fn base_files_carry_drive_ids_and_recent_transfers_skip_other_kinds() {
+    let db = Db::open_in_memory().unwrap();
+    db.insert_pair(&pair("p1")).unwrap();
+    let mut file = BaseEntry::folder(RelPath::of("d/a.txt"), Some("drive-a".into()));
+    file.is_folder = false;
+    db.commit_base(
+        "p1",
+        &[
+            BaseUpdate::Put(BaseEntry::folder(RelPath::of("d"), Some("drive-d".into()))),
+            BaseUpdate::Put(file),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        db.base_files("p1").unwrap(),
+        vec![
+            BaseFile {
+                path: "d".into(),
+                is_folder: true,
+                remote_file_id: Some("drive-d".into()),
+            },
+            BaseFile {
+                path: "d/a.txt".into(),
+                is_folder: false,
+                remote_file_id: Some("drive-a".into()),
+            },
+        ]
+    );
+
+    let row = |time: i64, kind: ActivityKind, path: Option<&str>| {
+        ("p1".to_string(), time, kind, path.map(String::from), None)
+    };
+    db.insert_activity(&[
+        row(1, ActivityKind::Uploaded, Some("old.txt")),
+        row(2, ActivityKind::Failed, Some("broken.txt")),
+        row(3, ActivityKind::Downloaded, Some("new.txt")),
+        row(4, ActivityKind::Paused, None),
+        row(5, ActivityKind::Conflict, Some("both.txt")),
+    ])
+    .unwrap();
+    let recent: Vec<String> = db
+        .recent_transfers(10)
+        .unwrap()
+        .into_iter()
+        .filter_map(|a| a.path)
+        .collect();
+    assert_eq!(
+        recent,
+        ["new.txt", "old.txt"],
+        "newest first, transfers only"
+    );
+    assert_eq!(db.recent_transfers(1).unwrap().len(), 1);
+}
+
+#[test]
 fn the_recorder_logs_status_changes_once() {
     let db = Db::open_in_memory().unwrap();
     db.insert_pair(&pair("p1")).unwrap();
@@ -260,6 +315,12 @@ fn settings_round_trip_and_are_clamped() {
     let loaded = Settings::load(&path);
     assert_eq!(loaded.sync_interval_minutes, 5, "clamped to the minimum");
     assert_eq!(loaded.effective_device_name(), "Desk");
+    std::fs::write(&path, "sync_interval_minutes = 30\n").unwrap();
+    let older = Settings::load(&path);
+    assert!(
+        older.pause_on_low_battery && !older.close_notice_shown,
+        "keys missing from an older file take their defaults"
+    );
     std::fs::write(&path, "garbage = [").unwrap();
     assert_eq!(
         Settings::load(&path),

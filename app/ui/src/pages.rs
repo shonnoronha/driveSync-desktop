@@ -96,6 +96,18 @@ pub fn ConflictsPage() -> impl IntoView {
             }
         });
     });
+    let reveal = move |id: String, path: String| {
+        c.act(async move {
+            api::invoke(
+                cmd::REVEAL,
+                &RevealArgs {
+                    id,
+                    path: Some(path),
+                },
+            )
+            .await
+        })
+    };
     let answer = move |folder_id: String, path: String, answer: Answer| {
         c.act(async move {
             api::invoke(
@@ -137,6 +149,8 @@ pub fn ConflictsPage() -> impl IntoView {
                                     let (f1, p1) = (item.folder_id.clone(), item.path.clone());
                                     let (f2, p2) = (item.folder_id.clone(), item.path.clone());
                                     let (f3, p3) = (item.folder_id.clone(), item.path.clone());
+                                    let (f4, p4) = (item.folder_id.clone(), item.path.clone());
+                                    let other = item.conflict_copy.clone().map(|copy| (item.folder_id.clone(), copy));
                                     view! {
                                         <div class="row conflict">
                                             <div class="row-main">
@@ -148,6 +162,16 @@ pub fn ConflictsPage() -> impl IntoView {
                                                 {item.conflict_copy.clone().map(|c| view! { <span class="quiet">{format!("The other version: {c}")}</span> })}
                                                 {(pending && !can_answer)
                                                     .then(|| view! { <span class="quiet">"Rename or move one of them, and the next sync sorts it out."</span> })}
+                                                <span class="links">
+                                                    <button class="text-button small" on:click=move |_| reveal(f4.clone(), p4.clone())>
+                                                        "Show in file manager"
+                                                    </button>
+                                                    {other.map(|(f, copy)| view! {
+                                                        <button class="text-button small" on:click=move |_| reveal(f.clone(), copy.clone())>
+                                                            "Show the other version"
+                                                        </button>
+                                                    })}
+                                                </span>
                                             </div>
                                             {can_answer
                                                 .then(|| {
@@ -392,6 +416,9 @@ pub fn SettingsPage() -> impl IntoView {
                 </div>
                 <Show when=move || s().metered_supported>
                     {switch("Pause on metered connections", "Mobile hotspots and capped networks. \"Sync now\" still works.", |s| s.pause_on_metered, |s, v| s.pause_on_metered = v)}
+                </Show>
+                <Show when=move || s().battery_supported>
+                    {switch("Pause when the battery is low", "Below 20% and not charging. \"Sync now\" still works.", |s| s.pause_on_low_battery, |s, v| s.pause_on_low_battery = v)}
                 </Show>
                 <div class="row">
                     <span class="row-main">

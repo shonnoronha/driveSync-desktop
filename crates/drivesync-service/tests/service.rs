@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use drivesync_auth::{ClientConfig, GoogleAuth, MemoryStore, TokenStore};
 use drivesync_core::*;
@@ -34,6 +34,7 @@ struct ScriptedHost {
     max_concurrent: AtomicUsize,
     run_time: Duration,
     results: Mutex<HashMap<String, RunResult>>,
+    pause_ends: AtomicUsize,
 }
 
 impl Host for ScriptedHost {
@@ -59,6 +60,9 @@ impl Host for ScriptedHost {
     }
     fn on_progress(&self, _: &str, _: Option<SyncProgress>) {}
     fn on_finished(&self, _: &str, _: Trigger, _: &RunResult) {}
+    fn on_pause_ended(&self) {
+        self.pause_ends.fetch_add(1, Ordering::SeqCst);
+    }
     fn interval(&self) -> Duration {
         Duration::from_secs(3600)
     }
@@ -145,12 +149,20 @@ fn a_timed_pause_ends_by_itself() {
     let h = host(&["a"], 10);
     let s = Scheduler::new(h.clone(), config(1));
     s.start();
-    s.pause(Some(Instant::now() + Duration::from_millis(300)));
+    let end = SystemTime::now() + Duration::from_millis(300);
+    s.pause(Some(end));
     s.request("a", Trigger::Periodic);
     std::thread::sleep(Duration::from_millis(150));
     assert!(h.runs.lock().unwrap().is_empty());
+    assert!(s.is_paused());
+    assert_eq!(s.paused_until(), Some(end));
     wait_until("run after the pause", Duration::from_secs(2), || {
         h.runs.lock().unwrap().len() == 1
+    });
+    assert!(!s.is_paused());
+    assert_eq!(s.paused_until(), None);
+    wait_until("the host told", Duration::from_secs(2), || {
+        h.pause_ends.load(Ordering::SeqCst) == 1
     });
     s.shutdown();
 }
@@ -597,6 +609,116 @@ fn the_network_coming_back_starts_a_catch_up() {
         local.join("y.txt").exists()
     });
     r.app.stop();
+}
+
+struct Battery(std::sync::atomic::AtomicBool);
+
+impl PowerStatus for Battery {
+    fn battery_low(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn a_low_battery_holds_background_syncs_but_not_sync_now() {
+    let r = rig();
+    let battery = Arc::new(Battery(false.into()));
+    r.app.set_power(battery.clone());
+    r.app.start();
+    let local = mk(&r.folders, "Battery");
+    let pair = add(&r.app, local.clone(), None).unwrap();
+    wait_until("first sync", Duration::from_secs(10), || {
+        idle(&r.app, &pair.id)
+    });
+    std::thread::sleep(Duration::from_millis(300));
+
+    battery.0.store(true, Ordering::SeqCst);
+    assert_eq!(r.app.waiting_reason(), Some(WaitReason::LowBattery));
+    assert_eq!(r.app.overall(), Overall::Waiting(WaitReason::LowBattery));
+    r.drive.add_file(&pair.drive_folder_id, "z.txt", "z");
+    r.app.network_changed(true);
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(!local.join("z.txt").exists(), "background syncs wait");
+    r.app.sync_now(&pair.id);
+    wait_until("sync now still runs", Duration::from_secs(10), || {
+        local.join("z.txt").exists()
+    });
+
+    r.app
+        .update_settings(|s| s.pause_on_low_battery = false)
+        .unwrap();
+    assert_eq!(r.app.waiting_reason(), None, "the setting turns it off");
+    r.app.stop();
+}
+
+#[test]
+fn the_overall_state_and_recent_files() {
+    let r = rig();
+    assert_eq!(r.app.overall(), Overall::NoFolders);
+    let local = mk(&r.folders, "Recent");
+    std::fs::write(local.join("mine.txt"), "mine").unwrap();
+    let pair = add(&r.app, local.clone(), None).unwrap();
+    r.drive
+        .add_file(&pair.drive_folder_id, "from-phone.txt", "phone");
+    r.app.run_pair(&pair.id, Trigger::User, &|_| {});
+    assert_eq!(r.app.overall(), Overall::UpToDate);
+
+    std::fs::write(local.join("mine.txt"), "mine, edited").unwrap();
+    r.app.run_pair(&pair.id, Trigger::User, &|_| {});
+    let recent = r.app.recent_files(5);
+    let names: Vec<(&str, bool)> = recent
+        .iter()
+        .map(|f| (f.path.as_str(), f.downloaded))
+        .collect();
+    assert_eq!(
+        names,
+        [("mine.txt", false), ("from-phone.txt", true)],
+        "newest first, each file once"
+    );
+    assert!(recent.iter().all(|f| f.pair_name == "Recent"));
+    assert_eq!(r.app.recent_files(1).len(), 1);
+
+    std::fs::remove_dir_all(&local).unwrap();
+    r.app.run_pair(&pair.id, Trigger::User, &|_| {});
+    assert_eq!(r.app.overall(), Overall::NeedsAttention { folders: 1 });
+
+    r.app.start();
+    r.app.pause_all(Some(Duration::from_secs(3600)));
+    assert_eq!(r.app.overall(), Overall::Paused);
+    let until = r.app.paused_until().expect("a timed pause has an end");
+    let left = until.duration_since(SystemTime::now()).unwrap();
+    assert!(left > Duration::from_secs(3590) && left <= Duration::from_secs(3600));
+    r.app.pause_all(None);
+    assert!(r.app.is_paused());
+    assert_eq!(r.app.paused_until(), None, "until resumed has no end");
+    r.app.resume_all();
+    assert!(!r.app.is_paused());
+    r.app.stop();
+}
+
+#[test]
+fn closing_the_window_says_once_that_syncing_goes_on() {
+    let r = rig();
+    let notices = Arc::new(Notices::default());
+    r.app.set_notifier(notices.clone());
+    r.app.window_closed();
+    r.app.window_closed();
+    assert_eq!(
+        *notices.0.lock().unwrap(),
+        [(NoticeKind::Info, "Drive Sync is still syncing".to_string())]
+    );
+
+    let r = rig();
+    let notices = Arc::new(Notices::default());
+    r.app.set_notifier(notices.clone());
+    r.app
+        .update_settings(|s| s.keep_running_when_closed = false)
+        .unwrap();
+    r.app.window_closed();
+    assert!(
+        notices.0.lock().unwrap().is_empty(),
+        "nothing keeps running, so nothing to say"
+    );
 }
 
 fn zip_text(path: &std::path::Path) -> HashMap<String, String> {

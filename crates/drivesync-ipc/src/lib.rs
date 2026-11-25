@@ -39,6 +39,7 @@ pub mod cmd {
     pub const OPEN_URL: &str = "open_url";
     pub const EXPORT_LOGS: &str = "export_logs";
     pub const OPEN_LOGS: &str = "open_logs";
+    pub const FOLDER_SUMMARY: &str = "folder_summary";
     pub const QUIT: &str = "quit";
 }
 
@@ -93,7 +94,17 @@ pub struct FolderView {
     pub last_sync_at: Option<i64>,
     pub progress: Option<ProgressView>,
     pub watching: bool,
+    /// Linux's limit on watched folders stopped this folder being watched: how to raise it.
+    pub watch_limit: Option<WatchLimitView>,
     pub pending_conflicts: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WatchLimitView {
+    /// `fs.inotify.max_user_watches` now, when readable.
+    pub current: Option<u64>,
+    /// A command that raises it for good.
+    pub command: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +134,8 @@ pub struct SettingsView {
     pub sync_interval_minutes: u32,
     pub pause_on_metered: bool,
     pub metered_supported: bool,
+    pub pause_on_low_battery: bool,
+    pub battery_supported: bool,
     pub device_name: String,
     pub device_name_default: String,
     pub log_retention_days: u32,
@@ -143,6 +156,12 @@ pub struct AppState {
     pub signing_in: bool,
     pub email: Option<String>,
     pub paused: bool,
+    /// When a timed pause ends (ms since the epoch); `None` when not paused or paused until resumed.
+    pub paused_until: Option<i64>,
+    /// Why background syncs are waiting although not paused ("metered", "low_battery").
+    pub waiting: Option<String>,
+    /// The desktop's light/dark preference, for the "System" theme where the web view can't see it.
+    pub system_dark: Option<bool>,
     pub folders: Vec<FolderView>,
     pub pending_conflicts: usize,
     pub settings: SettingsView,
@@ -227,6 +246,8 @@ pub struct FileRow {
     /// "synced", "conflict", "skipped".
     pub state: String,
     pub note: Option<String>,
+    /// Its page in Google Drive, once synced.
+    pub drive_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -296,6 +317,58 @@ pub struct UrlArgs {
     pub url: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PathArgs {
+    pub path: String,
+}
+
+/// What a folder holds, shown in "Add folder" before it is added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderSummaryView {
+    pub files: u64,
+    pub folders: u64,
+    pub bytes: u64,
+    /// False when counting stopped early: the folder holds more.
+    pub complete: bool,
+}
+
+/// "1.4 GB", "820 KB", "12 bytes" (decimal units, like file managers on Linux).
+pub fn format_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["KB", "MB", "GB", "TB", "PB"];
+    if bytes < 1000 {
+        return if bytes == 1 {
+            "1 byte".into()
+        } else {
+            format!("{bytes} bytes")
+        };
+    }
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    value /= 1000.0;
+    while value >= 999.95 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    if value < 10.0 {
+        format!("{value:.1} {}", UNITS[unit])
+    } else {
+        format!("{value:.0} {}", UNITS[unit])
+    }
+}
+
+/// "1,234": thousands separated, for counts.
+pub fn format_count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportLogsArgs {
     /// Replace file and folder names too (locations and the account are always replaced).
@@ -313,3 +386,23 @@ pub const ACCENTS: [(u32, &str); 8] = [
     (0xE5579C, "Pink"),
     (0x8A5CF6, "Purple"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_and_counts_read_like_a_file_manager() {
+        assert_eq!(format_size(0), "0 bytes");
+        assert_eq!(format_size(1), "1 byte");
+        assert_eq!(format_size(999), "999 bytes");
+        assert_eq!(format_size(1_000), "1.0 KB");
+        assert_eq!(format_size(1_440_000), "1.4 MB");
+        assert_eq!(format_size(12_300_000_000), "12 GB");
+        assert_eq!(format_size(999_960), "1.0 MB");
+        assert_eq!(format_count(0), "0");
+        assert_eq!(format_count(999), "999");
+        assert_eq!(format_count(1_234), "1,234");
+        assert_eq!(format_count(1_234_567), "1,234,567");
+    }
+}

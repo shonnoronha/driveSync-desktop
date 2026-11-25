@@ -48,10 +48,12 @@ pub trait Host: Send + Sync {
     ) -> RunResult;
     fn on_progress(&self, pair_id: &str, progress: Option<SyncProgress>);
     fn on_finished(&self, pair_id: &str, trigger: Trigger, result: &RunResult);
-    /// Background runs are skipped while this is true (metered connection with the setting on).
+    /// Background runs are skipped while this is true (metered connection or low battery, with the setting on).
     fn background_blocked(&self) -> bool {
         false
     }
+    /// A timed pause ran out (a catch-up on every pair has been requested).
+    fn on_pause_ended(&self) {}
     fn interval(&self) -> Duration;
 }
 
@@ -79,7 +81,9 @@ struct State {
     running: HashSet<String>,
     again: HashMap<String, Trigger>,
     retry_at: HashMap<String, (Instant, u32)>,
-    paused_until: Option<Option<Instant>>,
+    /// `Some(None)`: paused until resumed. Wall-clock time, so a pause "until 15:30" ends then even if the
+    /// computer slept in between (the monotonic clock stops during suspend).
+    paused_until: Option<Option<SystemTime>>,
     last_periodic: Instant,
     last_wall: SystemTime,
     last_mono: Instant,
@@ -178,7 +182,7 @@ impl Scheduler {
     }
 
     /// Pauses background syncing, until `until` or until [`Scheduler::resume`].
-    pub fn pause(&self, until: Option<Instant>) {
+    pub fn pause(&self, until: Option<SystemTime>) {
         self.state.lock().unwrap().paused_until = Some(until);
     }
 
@@ -188,12 +192,21 @@ impl Scheduler {
     }
 
     pub fn is_paused(&self) -> bool {
-        matches!(self.state.lock().unwrap().paused_until, Some(None))
-            || self.paused_until().is_some()
+        match self.state.lock().unwrap().paused_until {
+            Some(None) => true,
+            Some(Some(t)) => t > SystemTime::now(),
+            None => false,
+        }
     }
 
-    pub fn paused_until(&self) -> Option<Instant> {
-        self.state.lock().unwrap().paused_until.flatten()
+    /// When a timed pause ends; `None` when not paused or paused until resumed.
+    pub fn paused_until(&self) -> Option<SystemTime> {
+        self.state
+            .lock()
+            .unwrap()
+            .paused_until
+            .flatten()
+            .filter(|t| *t > SystemTime::now())
     }
 
     /// Starts no new run until [`Scheduler::release`]; runs already going are left to the caller to cancel.
@@ -244,11 +257,7 @@ impl Scheduler {
             }
             let paused = match s.paused_until {
                 Some(None) => true,
-                Some(Some(t)) if t > Instant::now() => true,
-                Some(Some(_)) => {
-                    s.paused_until = None;
-                    false
-                }
+                Some(Some(t)) => t > SystemTime::now(),
                 None => false,
             };
             let blocked = self.host.background_blocked();
@@ -313,10 +322,23 @@ impl Scheduler {
                 let _ = self.wake.wait_timeout(s, self.config.tick).unwrap();
             }
             let mut due: Vec<(String, Trigger)> = vec![];
+            let mut pause_ended = false;
             {
                 let mut s = self.state.lock().unwrap();
                 if s.stop {
                     return;
+                }
+                if let Some(Some(t)) = s.paused_until
+                    && t <= SystemTime::now()
+                {
+                    s.paused_until = None;
+                    pause_ended = true;
+                    due.extend(
+                        self.host
+                            .pair_ids()
+                            .into_iter()
+                            .map(|p| (p, Trigger::Resume)),
+                    );
                 }
                 let now = Instant::now();
                 // Resume from sleep: the wall clock jumped ahead of the monotonic clock (which stops in suspend
@@ -360,6 +382,9 @@ impl Scheduler {
             }
             for (p, t) in due {
                 self.request(&p, t);
+            }
+            if pause_ended {
+                self.host.on_pause_ended();
             }
         }
     }

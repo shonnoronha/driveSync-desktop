@@ -4,11 +4,11 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use drivesync_core::{CancelFlag, ConflictPolicy, PairSettings};
 use drivesync_ipc::*;
-use drivesync_service::{AddPair, App};
+use drivesync_service::{AddPair, App, WaitReason};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
@@ -18,6 +18,8 @@ use crate::views;
 pub struct Shell {
     pub app: Arc<App>,
     pub sign_in: Mutex<Option<CancelFlag>>,
+    /// The desktop's light/dark preference, kept current by the appearance watcher.
+    pub system_dark: Mutex<Option<bool>>,
 }
 
 type Res<T> = Result<T, String>;
@@ -52,6 +54,18 @@ pub fn state(shell: &Shell) -> AppState {
         signing_in: shell.sign_in.lock().unwrap().is_some(),
         email: settings.account_email.clone(),
         paused: app.is_paused(),
+        paused_until: app
+            .paused_until()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64),
+        waiting: app.waiting_reason().map(|r| {
+            match r {
+                WaitReason::Metered => "metered",
+                WaitReason::LowBattery => "low_battery",
+            }
+            .to_string()
+        }),
+        system_dark: *shell.system_dark.lock().unwrap(),
         pending_conflicts: folders.iter().map(|f| f.pending_conflicts).sum(),
         folders,
         settings: views::settings(&settings),
@@ -168,7 +182,8 @@ pub fn folder_detail(shell: State<'_, Shell>, args: FolderArgs) -> Res<FolderDet
         conflicts.iter().map(|c| (c.path.clone(), c)).collect();
     let mut files: Vec<FileRow> = paths
         .into_iter()
-        .map(|(path, is_folder)| {
+        .map(|f| {
+            let (path, is_folder) = (f.path, f.is_folder);
             let conflict = conflict_paths.get(&path);
             FileRow {
                 state: if conflict.is_some() {
@@ -184,6 +199,13 @@ pub fn folder_detail(shell: State<'_, Shell>, args: FolderArgs) -> Res<FolderDet
                         resolution: c.resolution,
                         conflict_copy: c.conflict_copy.as_deref().map(drivesync_core::RelPath::of),
                     })
+                }),
+                drive_url: f.remote_file_id.as_deref().map(|id| {
+                    if is_folder {
+                        drivesync_platform::drive_folder_url(id)
+                    } else {
+                        drivesync_platform::drive_file_url(id)
+                    }
                 }),
                 path,
                 is_folder,
@@ -204,6 +226,7 @@ pub fn folder_detail(shell: State<'_, Shell>, args: FolderArgs) -> Res<FolderDet
             is_folder: false,
             state: "skipped".into(),
             note: Some(note.into()),
+            drive_url: None,
         });
     }
     files.sort_by_cached_key(|f| f.path.to_lowercase());
@@ -378,9 +401,36 @@ pub fn reveal(shell: State<'_, Shell>, args: RevealArgs) -> Res<()> {
         .ok_or("This folder is no longer synced")?;
     let mut path = PathBuf::from(&pair.local_path);
     if let Some(rel) = args.path {
+        // Only paths inside the folder.
+        if rel
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        {
+            return Err("Not a path inside this folder".into());
+        }
         path.extend(rel.split('/'));
     }
     drivesync_platform::reveal(&path).map_err(|e| e.to_string())
+}
+
+/// How many files and how much data a folder holds, for "Add folder". Stops after 3 seconds or 200,000 items.
+#[tauri::command]
+pub async fn folder_summary(args: PathArgs) -> Res<FolderSummaryView> {
+    blocking(move || {
+        let s = drivesync_local::summarize(
+            std::path::Path::new(&args.path),
+            200_000,
+            Duration::from_secs(3),
+        )
+        .map_err(|e| format!("The folder can't be read: {e}"))?;
+        Ok(FolderSummaryView {
+            files: s.files,
+            folders: s.folders,
+            bytes: s.bytes,
+            complete: s.complete,
+        })
+    })
+    .await
 }
 
 #[tauri::command]

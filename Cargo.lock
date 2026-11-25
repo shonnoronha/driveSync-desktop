@@ -1063,9 +1063,11 @@ dependencies = [
 name = "drive-sync"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "drivesync-core",
  "drivesync-db",
  "drivesync-ipc",
+ "drivesync-local",
  "drivesync-platform",
  "drivesync-service",
  "serde",

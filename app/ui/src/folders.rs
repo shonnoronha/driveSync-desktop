@@ -86,12 +86,32 @@ pub fn FoldersPage() -> impl IntoView {
     let c = ctx();
     let folders = move || c.state.get().map(|s| s.folders).unwrap_or_default();
     let paused = move || c.state.get().is_some_and(|s| s.paused);
+    let pause_menu = RwSignal::new(false);
+    let pause = move |minutes: Option<u32>| {
+        pause_menu.set(false);
+        c.act(async move { api::invoke(cmd::PAUSE_ALL, &PauseArgs { minutes }).await });
+    };
+    // "Paused until 15:30", or why background syncs wait.
+    let note = move || {
+        let s = c.state.get()?;
+        if s.paused {
+            Some(match s.paused_until {
+                Some(t) => format!("Paused until {}", api::clock(t)),
+                None => "Paused until you resume".into(),
+            })
+        } else {
+            s.waiting
+                .as_deref()
+                .map(|w| crate::waiting_text(w).to_string())
+        }
+    };
     view! {
         <div class="list-detail">
             <section class="list-pane">
                 <header class="page-header">
                     <h1>"Folders"</h1>
                     <div class="actions">
+                        {move || note().map(|n| view! { <span class="chip">{icon(icons::SCHEDULE)}{n}</span> })}
                         <button
                             class="icon-button"
                             title="Sync all now (Ctrl+R)"
@@ -109,15 +129,27 @@ pub fn FoldersPage() -> impl IntoView {
                                     .into_any()
                             } else {
                                 view! {
-                                    <button
-                                        class="icon-button"
-                                        title="Pause syncing for 1 hour"
-                                        on:click=move |_| {
-                                            c.act(async { api::invoke(cmd::PAUSE_ALL, &PauseArgs { minutes: Some(60) }).await })
-                                        }
-                                    >
-                                        {icon(icons::PAUSE_CIRCLE)}
-                                    </button>
+                                    <div class="menu-anchor">
+                                        <button
+                                            class="icon-button"
+                                            title="Pause syncing"
+                                            aria-haspopup="menu"
+                                            aria-expanded=move || pause_menu.get().to_string()
+                                            on:click=move |_| pause_menu.update(|o| *o = !*o)
+                                        >
+                                            {icon(icons::PAUSE_CIRCLE)}
+                                        </button>
+                                        <Show when=move || pause_menu.get()>
+                                            <div class="menu-scrim" on:click=move |_| pause_menu.set(false)></div>
+                                            <div class="menu" role="menu">
+                                                <span class="menu-title">"Pause syncing"</span>
+                                                <button role="menuitem" on:click=move |_| pause(Some(30))>"For 30 minutes"</button>
+                                                <button role="menuitem" on:click=move |_| pause(Some(60))>"For 1 hour"</button>
+                                                <button role="menuitem" on:click=move |_| pause(Some(8 * 60))>"For 8 hours"</button>
+                                                <button role="menuitem" on:click=move |_| pause(None)>"Until I resume"</button>
+                                            </div>
+                                        </Show>
+                                    </div>
                                 }
                                     .into_any()
                             }
@@ -203,86 +235,100 @@ fn FolderDetailView(id: String) -> impl IntoView {
                 .and_then(|s| s.folders.into_iter().find(|f| f.id == id))
         }
     };
+    // Only the header and the problem banner follow every state change (progress, other folders...). The tabs
+    // keep their own state (the open tab, filters, half-edited settings) across those changes.
+    let tab_id = id.clone();
     view! {
-        {move || {
-            let Some(folder) = live() else { return view! { <div></div> }.into_any() };
-            let live_tab = live.clone();
-            let id = folder.id.clone();
-            let (id1, id2, id3, id4) = (id.clone(), id.clone(), id.clone(), id.clone());
-            let enabled = folder.enabled;
-            view! {
-                <div class="detail">
-                    <header class="page-header">
-                        <div>
-                            <h1>{folder.name.clone()}</h1>
-                            <p class="subtitle">{folder.local_path.clone()}</p>
-                        </div>
-                        <div class="actions">
-                            <button
-                                class="icon-button"
-                                title="Show in file manager"
-                                on:click=move |_| {
-                                    let id = id1.clone();
-                                    c.act(async move { api::invoke(cmd::REVEAL, &RevealArgs { id, path: None }).await })
-                                }
-                            >
-                                {icon(icons::FOLDER_OPEN)}
-                            </button>
-                            <button
-                                class="icon-button"
-                                title="Open in Google Drive"
-                                on:click=move |_| {
-                                    let id = id2.clone();
-                                    c.act(async move { api::invoke(cmd::OPEN_IN_DRIVE, &FolderArgs { id }).await })
-                                }
-                            >
-                                {icon(icons::CLOUD_DONE)}
-                            </button>
-                            <button
-                                class="tonal-button"
-                                on:click=move |_| {
-                                    let id = id3.clone();
-                                    c.act(async move {
-                                        api::invoke(cmd::SET_FOLDER_ENABLED, &EnableArgs { id, enabled: !enabled }).await
-                                    })
-                                }
-                            >
-                                {if enabled { "Pause" } else { "Resume" }}
-                            </button>
-                            <button
-                                class="filled-button"
-                                disabled=!enabled
-                                on:click=move |_| {
-                                    let id = id4.clone();
-                                    c.act(async move { api::invoke(cmd::SYNC_NOW, &SyncNowArgs { id: Some(id) }).await })
-                                }
-                            >
-                                {icon(icons::SYNC)}
-                                "Sync now"
-                            </button>
-                        </div>
-                    </header>
-                    <Attention folder=folder.clone() />
-                    <div class="tabs" role="tablist">
-                        <button class:active=move || tab.get() == Tab::Overview on:click=move |_| tab.set(Tab::Overview)>
-                            "Overview"
-                        </button>
-                        <button class:active=move || tab.get() == Tab::Files on:click=move |_| tab.set(Tab::Files)>
-                            "Files"
-                        </button>
-                        <button class:active=move || tab.get() == Tab::Settings on:click=move |_| tab.set(Tab::Settings)>
-                            "Settings"
-                        </button>
-                    </div>
-                    {move || match tab.get() {
-                        Tab::Overview => view! { <Overview folder=live_tab().unwrap_or(folder.clone()) detail=detail /> }.into_any(),
-                        Tab::Files => view! { <Files id=id.clone() detail=detail /> }.into_any(),
-                        Tab::Settings => view! { <FolderSettingsForm folder=folder.clone() /> }.into_any(),
-                    }}
-                </div>
-            }
-                .into_any()
-        }}
+        <div class="detail">
+            {move || {
+                live()
+                    .map(|folder| {
+                        let id = folder.id.clone();
+                        let (id1, id2, id3, id4) = (id.clone(), id.clone(), id.clone(), id.clone());
+                        let enabled = folder.enabled;
+                        view! {
+                            <header class="page-header">
+                                <div>
+                                    <h1>{folder.name.clone()}</h1>
+                                    <p class="subtitle">{folder.local_path.clone()}</p>
+                                </div>
+                                <div class="actions">
+                                    <button
+                                        class="icon-button"
+                                        title="Show in file manager"
+                                        on:click=move |_| {
+                                            let id = id1.clone();
+                                            c.act(async move { api::invoke(cmd::REVEAL, &RevealArgs { id, path: None }).await })
+                                        }
+                                    >
+                                        {icon(icons::FOLDER_OPEN)}
+                                    </button>
+                                    <button
+                                        class="icon-button"
+                                        title="Open in Google Drive"
+                                        on:click=move |_| {
+                                            let id = id2.clone();
+                                            c.act(async move { api::invoke(cmd::OPEN_IN_DRIVE, &FolderArgs { id }).await })
+                                        }
+                                    >
+                                        {icon(icons::CLOUD_DONE)}
+                                    </button>
+                                    <button
+                                        class="tonal-button"
+                                        on:click=move |_| {
+                                            let id = id3.clone();
+                                            c.act(async move {
+                                                api::invoke(cmd::SET_FOLDER_ENABLED, &EnableArgs { id, enabled: !enabled }).await
+                                            })
+                                        }
+                                    >
+                                        {if enabled { "Pause" } else { "Resume" }}
+                                    </button>
+                                    <button
+                                        class="filled-button"
+                                        disabled=!enabled
+                                        on:click=move |_| {
+                                            let id = id4.clone();
+                                            c.act(async move { api::invoke(cmd::SYNC_NOW, &SyncNowArgs { id: Some(id) }).await })
+                                        }
+                                    >
+                                        {icon(icons::SYNC)}
+                                        "Sync now"
+                                    </button>
+                                </div>
+                            </header>
+                            <Attention folder=folder />
+                        }
+                    })
+            }}
+            <div class="tabs" role="tablist">
+                <button class:active=move || tab.get() == Tab::Overview on:click=move |_| tab.set(Tab::Overview)>
+                    "Overview"
+                </button>
+                <button class:active=move || tab.get() == Tab::Files on:click=move |_| tab.set(Tab::Files)>
+                    "Files"
+                </button>
+                <button class:active=move || tab.get() == Tab::Settings on:click=move |_| tab.set(Tab::Settings)>
+                    "Settings"
+                </button>
+            </div>
+            {move || match tab.get() {
+                Tab::Overview => view! { <Overview id=tab_id.clone() detail=detail /> }.into_any(),
+                Tab::Files => view! { <Files id=tab_id.clone() detail=detail /> }.into_any(),
+                Tab::Settings => {
+                    // The form starts from the folder as it is now and then keeps the user's edits.
+                    let id = tab_id.clone();
+                    match c
+                        .state
+                        .get_untracked()
+                        .and_then(|s| s.folders.into_iter().find(|f| f.id == id))
+                    {
+                        Some(folder) => view! { <FolderSettingsForm folder=folder /> }.into_any(),
+                        None => ().into_any(),
+                    }
+                }
+            }}
+        </div>
     }
 }
 
@@ -368,39 +414,88 @@ fn Attention(folder: FolderView) -> impl IntoView {
             }
                 .into_any()
         }
-        Status::Error => view! {
-            <div class="banner">
-                {icon(icons::ERROR)}
-                <div>
-                    <strong>"Some files didn't sync"</strong>
-                    <p>{detail}</p>
+        Status::Error => {
+            let id = id.clone();
+            view! {
+                <div class="banner">
+                    {icon(icons::ERROR)}
+                    <div>
+                        <strong>"Some files didn't sync"</strong>
+                        <p>
+                            {if detail.trim().is_empty() {
+                                "They are tried again on the next sync.".to_string()
+                            } else {
+                                format!("{}. They are tried again on the next sync.", detail.trim().trim_end_matches('.'))
+                            }}
+                        </p>
+                        <div class="actions">
+                            <button class="tonal-button" on:click=move |_| fix(id.clone(), Fix::TryAgain, None)>
+                                "Try again now"
+                            </button>
+                        </div>
+                    </div>
                 </div>
-            </div>
+            }
+            .into_any()
         }
-        .into_any(),
         _ => view! { <div></div> }.into_any(),
     }
 }
 
 #[component]
-fn Overview(folder: FolderView, detail: RwSignal<Option<FolderDetail>>) -> impl IntoView {
+fn Overview(id: String, detail: RwSignal<Option<FolderDetail>>) -> impl IntoView {
+    let c = ctx();
+    let live = move || {
+        c.state
+            .get()
+            .and_then(|s| s.folders.into_iter().find(|f| f.id == id))
+    };
     view! {
-        <div class="group">
-            <div class="row">
-                <span class="row-label">"Status"</span>
-                <span>{status_text(&folder)}</span>
-            </div>
-            <div class="row">
-                <span class="row-label">"Direction"</span>
-                <span>{direction_text(folder.settings.direction)}</span>
-            </div>
-            <div class="row">
-                <span class="row-label">"Watching for changes"</span>
-                <span>
-                    {if folder.watching { "Yes, changes sync within seconds" } else { "No, checked on a schedule" }}
-                </span>
-            </div>
-        </div>
+        {move || {
+            live()
+                .map(|folder| {
+                    view! {
+                        <div class="group">
+                            <div class="row">
+                                <span class="row-label">"Status"</span>
+                                <span>{status_text(&folder)}</span>
+                            </div>
+                            <div class="row">
+                                <span class="row-label">"Direction"</span>
+                                <span>{direction_text(folder.settings.direction)}</span>
+                            </div>
+                            <div class="row">
+                                <span class="row-label">"Watching for changes"</span>
+                                <span>
+                                    {if folder.watching { "Yes, changes sync within seconds" } else { "No, checked on a schedule" }}
+                                </span>
+                            </div>
+                        </div>
+                        {folder
+                            .watch_limit
+                            .clone()
+                            .map(|limit| {
+                                let now = limit
+                                    .current
+                                    .map(|n| format!(" (now {})", format_count(n)))
+                                    .unwrap_or_default();
+                                view! {
+                                    <div class="banner">
+                                        {icon(icons::INFO)}
+                                        <div>
+                                            <strong>"Linux's limit on watched folders was reached"</strong>
+                                            <p>
+                                                {format!("This folder has more subfolders than the system lets one user watch{now}, so its changes are picked up by the regular check instead of within seconds. To raise the limit, run this in a terminal:")}
+                                            </p>
+                                            <code class="command">{limit.command}</code>
+                                            <p class="quiet">"Drive Sync starts watching again after its next sync."</p>
+                                        </div>
+                                    </div>
+                                }
+                            })}
+                    }
+                })
+        }}
         <h3 class="section">"Recent activity"</h3>
         {move || {
             let items = detail.get().map(|d| d.activity).unwrap_or_default();
@@ -418,45 +513,103 @@ fn Overview(folder: FolderView, detail: RwSignal<Option<FolderDetail>>) -> impl 
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileSort {
+    Name,
+    State,
+}
+
 #[component]
 fn Files(id: String, detail: RwSignal<Option<FolderDetail>>) -> impl IntoView {
     let c = ctx();
     let filter = RwSignal::new(String::new());
+    let sort = RwSignal::new(FileSort::Name);
+    let problems = RwSignal::new(false);
+    let reveal = move |id: String, path: String| {
+        c.act(async move {
+            api::invoke(
+                cmd::REVEAL,
+                &RevealArgs {
+                    id,
+                    path: Some(path),
+                },
+            )
+            .await
+        })
+    };
     view! {
-        <input
-            class="field"
-            placeholder="Filter files"
-            prop:value=move || filter.get()
-            on:input=move |ev| filter.set(event_target_value(&ev))
-        />
+        <div class="files-bar">
+            <input
+                class="field"
+                placeholder="Filter files"
+                prop:value=move || filter.get()
+                on:input=move |ev| filter.set(event_target_value(&ev))
+            />
+            <div class="segmented" role="group" aria-label="Sort">
+                <button class:active=move || sort.get() == FileSort::Name on:click=move |_| sort.set(FileSort::Name)>"By name"</button>
+                <button class:active=move || sort.get() == FileSort::State on:click=move |_| sort.set(FileSort::State)>"By state"</button>
+            </div>
+            <label class="switch-row compact">
+                <input type="checkbox" prop:checked=move || problems.get() on:change=move |ev| problems.set(event_target_checked(&ev)) />
+                <span>"Only problems"</span>
+            </label>
+        </div>
         {move || {
             let f = filter.get().to_lowercase();
-            let rows: Vec<FileRow> = detail
+            let only_problems = problems.get();
+            let mut rows: Vec<FileRow> = detail
                 .get()
                 .map(|d| d.files)
                 .unwrap_or_default()
                 .into_iter()
+                .filter(|r| !only_problems || r.state != "synced")
                 .filter(|r| f.is_empty() || r.path.to_lowercase().contains(&f))
                 .collect();
+            if sort.get() == FileSort::State {
+                // Problems first, then by name (the list arrives sorted by name, and the sort is stable).
+                rows.sort_by_key(|r| match r.state.as_str() {
+                    "conflict" => 0,
+                    "skipped" => 1,
+                    _ => 2,
+                });
+            }
             let total = rows.len();
             let id = id.clone();
             view! {
-                <p class="quiet">{format!("{total} items")}</p>
+                <p class="quiet">
+                    {if total > 500 { format!("{} items, the first 500 shown", format_count(total as u64)) } else { format!("{} items", format_count(total as u64)) }}
+                </p>
                 <div class="table">
                     {rows
                         .into_iter()
                         .take(500)
                         .map(|r| {
-                            let (id, path) = (id.clone(), r.path.clone());
+                            let (id1, path1) = (id.clone(), r.path.clone());
+                            let (id2, path2) = (id.clone(), r.path.clone());
+                            let drive = r.drive_url.clone();
                             view! {
-                                <div class="table-row" on:dblclick=move |_| {
-                                    let (id, path) = (id.clone(), Some(path.clone()));
-                                    c.act(async move { api::invoke(cmd::REVEAL, &RevealArgs { id, path }).await })
-                                }>
+                                <div class="table-row" on:dblclick=move |_| reveal(id1.clone(), path1.clone())>
                                     {icon(if r.is_folder { icons::FOLDER } else { icons::ARTICLE })}
-                                    <span class="path">{r.path.clone()}</span>
+                                    <span class="path" title=r.path.clone()>{r.path.clone()}</span>
                                     <span class=format!("chip {}", r.state)>{r.state.clone()}</span>
-                                    <span class="note">{r.note.clone().unwrap_or_default()}</span>
+                                    <span class="note" title=r.note.clone().unwrap_or_default()>{r.note.clone().unwrap_or_default()}</span>
+                                    <span class="row-actions">
+                                        <button class="icon-button small" title="Show in file manager" on:click=move |_| reveal(id2.clone(), path2.clone())>
+                                            {icon(icons::FOLDER_OPEN)}
+                                        </button>
+                                        {drive.map(|url| view! {
+                                            <button
+                                                class="icon-button small"
+                                                title="Open in Google Drive"
+                                                on:click=move |_| {
+                                                    let url = url.clone();
+                                                    c.act(async move { api::invoke(cmd::OPEN_URL, &UrlArgs { url }).await })
+                                                }
+                                            >
+                                                {icon(icons::CLOUD_DONE)}
+                                            </button>
+                                        })}
+                                    </span>
                                 </div>
                             }
                         })
@@ -587,8 +740,25 @@ pub fn AddFolderDialog() -> impl IntoView {
     let drive: RwSignal<Option<Vec<DriveFolderView>>> = RwSignal::new(None);
     let busy = RwSignal::new(false);
     let error: RwSignal<Option<String>> = RwSignal::new(None);
+    // What the chosen folder holds: `None` while counting.
+    let summary: RwSignal<Option<Result<FolderSummaryView, String>>> = RwSignal::new(None);
     let choose = move |p: String| {
         let base = p.rsplit(['/', '\\']).next().unwrap_or("").to_string();
+        summary.set(None);
+        let counted = p.clone();
+        spawn_local(async move {
+            let result = api::invoke::<_, FolderSummaryView>(
+                cmd::FOLDER_SUMMARY,
+                &PathArgs {
+                    path: counted.clone(),
+                },
+            )
+            .await;
+            // Only if the user hasn't picked another folder meanwhile.
+            if path.get_untracked() == counted {
+                summary.set(Some(result));
+            }
+        });
         path.set(p);
         if name.get_untracked().is_empty() {
             name.set(base.clone());
@@ -654,6 +824,36 @@ pub fn AddFolderDialog() -> impl IntoView {
                     <input class="field" readonly placeholder="No folder chosen" prop:value=move || path.get() />
                     <button class="tonal-button" on:click=pick>"Choose…"</button>
                 </div>
+                {move || {
+                    if path.get().is_empty() {
+                        return None;
+                    }
+                    Some(match summary.get() {
+                        None => view! { <p class="quiet summary"><span class="spinner small"></span>"Counting files…"</p> }.into_any(),
+                        Some(Err(e)) => view! { <p class="error-text">{e}</p> }.into_any(),
+                        Some(Ok(s)) => {
+                            let more = if s.complete { "" } else { " or more" };
+                            let text = if s.files == 0 && s.folders == 0 {
+                                "The folder is empty.".to_string()
+                            } else {
+                                format!(
+                                    "{} files{more} in {} folders, {}{more}",
+                                    format_count(s.files),
+                                    format_count(s.folders),
+                                    format_size(s.bytes),
+                                )
+                            };
+                            let big = !s.complete || s.files > 100_000 || s.bytes > 50_000_000_000;
+                            view! {
+                                <p class="quiet summary">{text}</p>
+                                {big.then(|| view! {
+                                    <p class="warn-text">"That's a lot to sync. Make sure it's the folder you meant; a smaller folder syncs sooner."</p>
+                                })}
+                            }
+                                .into_any()
+                        }
+                    })
+                }}
                 <label class="field-label">"Folder in Google Drive"</label>
                 <div class="choices">
                     <label class="choice">

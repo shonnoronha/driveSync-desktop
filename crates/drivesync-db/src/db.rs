@@ -127,6 +127,14 @@ pub struct Activity {
     pub detail: Option<String>,
 }
 
+/// A synced path as the Files screen shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseFile {
+    pub path: String,
+    pub is_folder: bool,
+    pub remote_file_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredConflict {
     pub pair_id: String,
@@ -503,6 +511,26 @@ impl Db {
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_err)
     }
 
+    /// Every synced path with its kind and Drive file id (the Files screen).
+    pub fn base_files(&self, pair_id: &str) -> DbResult<Vec<BaseFile>> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(
+                "SELECT path, is_folder, remote_file_id FROM base_entries WHERE pair_id=?1 ORDER BY path",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([pair_id], |r| {
+                Ok(BaseFile {
+                    path: r.get(0)?,
+                    is_folder: r.get(1)?,
+                    remote_file_id: r.get(2)?,
+                })
+            })
+            .map_err(db_err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_err)
+    }
+
     // ---- Activity ----
 
     pub fn insert_activity(
@@ -527,6 +555,27 @@ impl Db {
         let mut stmt = conn.prepare(sql).map_err(db_err)?;
         let rows = stmt
             .query_map(params![pair_id, limit as i64], |r| {
+                let kind: String = r.get(3)?;
+                Ok(Activity {
+                    id: r.get(0)?,
+                    pair_id: r.get(1)?,
+                    time: r.get(2)?,
+                    kind: ActivityKind::parse(&kind),
+                    path: r.get(4)?,
+                    detail: r.get(5)?,
+                })
+            })
+            .map_err(db_err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_err)
+    }
+
+    /// The latest uploads and downloads across every pair, newest first (the tray's "Recent files").
+    pub fn recent_transfers(&self, limit: usize) -> DbResult<Vec<Activity>> {
+        let conn = self.conn();
+        let sql = "SELECT id, pair_id, time, kind, path, detail FROM activity WHERE kind IN ('UPLOADED', 'DOWNLOADED') AND path IS NOT NULL ORDER BY time DESC, id DESC LIMIT ?1";
+        let mut stmt = conn.prepare(sql).map_err(db_err)?;
+        let rows = stmt
+            .query_map(params![limit as i64], |r| {
                 let kind: String = r.get(3)?;
                 Ok(Activity {
                     id: r.get(0)?,

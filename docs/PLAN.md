@@ -22,8 +22,8 @@ Kotlin, the engine is now ported to Rust and kept identical to the phone's throu
 | D6 auth + Drive + headless sync | Done: `drivesync-auth`, `drivesync-drive` (tested against an in-memory fake Drive), `drivesync` CLI |
 | D7 storage | Done: `drivesync-db` (SQLite, settings, app folders) |
 | D8 service | Done: `drivesync-service` (runner, scheduler, watchers, notifications on change) |
-| D9 shell + platform | Done: the shell compiles and passes clippy; network-back and sleep/resume handling (NetworkManager, logind), drop a folder on the window, Ctrl+Q, log export |
-| D10 UI | Done (`app/ui`, Leptos); builds with trunk |
+| D9 shell + platform | Done: the shell compiles and passes clippy; network-back and sleep/resume handling (NetworkManager, logind), drop a folder on the window, Ctrl+Q, log export; tray status dot, pause choices with the end time, recent files in the tray, waiting on a low battery (UPower), the desktop's dark mode (portal), the inotify watch-limit hint, a one-time "still syncing" notice |
+| D10 UI | Done (`app/ui`, Leptos); builds with trunk. Files tab: sort, problems filter, show or open each file in Drive; conflicts show both versions; "Add folder" shows the folder's size first |
 | D11 packaging | deb and rpm build locally (`cargo tauri build`); the AppImage step needs the bundler's linuxdeploy download |
 | D12–D14 | Not started |
 
@@ -297,6 +297,11 @@ or `--sync-now`) and exits.
 - **Sleep (Linux):** logind's `PrepareForSleep` signal with a short "delay" inhibitor lock: cancel transfers
   cleanly, release. **Resume:** reconnect and run a catch-up. A portable fallback for every OS: a 30-second
   ticker that notices the wall clock jumping ahead of the monotonic clock.
+- **Battery (Linux):** UPower's `OnBattery` and the display device's charge: below 20 % (or the OS's own "low"
+  warning) and not charging, background syncs wait when "Pause when the battery is low" is on (default on).
+  "Sync now" still runs.
+- **Timed pauses** end at a wall-clock time ("Paused until 15:30"), so a pause that spans a suspend still ends
+  when it says.
 
 ### 5.7 Notifications
 `tauri-plugin-notification` (the freedesktop notification service on Linux, toasts on Windows, Notification

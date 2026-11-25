@@ -13,6 +13,7 @@ use drivesync_db::AppDirs;
 use drivesync_ipc::{EVENT_ADD_FOLDER, EVENT_NAVIGATE, EVENT_PROGRESS, EVENT_STATE, ProgressEvent};
 use drivesync_platform::network::SystemNetwork;
 use drivesync_platform::notify::DesktopNotifier;
+use drivesync_platform::power::SystemPower;
 use drivesync_service::{App, Event};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
@@ -93,6 +94,7 @@ fn main() {
     };
     app.set_notifier(Arc::new(DesktopNotifier::new("Drive Sync")));
     app.set_network(Arc::new(SystemNetwork::new()));
+    app.set_power(Arc::new(SystemPower::new()));
     let service = app.clone();
 
     let built = tauri::Builder::default()
@@ -111,18 +113,26 @@ fn main() {
             Some(vec!["--background"]),
         ))
         .plugin(tauri_plugin_dialog::init())
-        .on_window_event(|window, event| {
+        .on_window_event(|window, event| match event {
             // A folder dropped on the window starts "Add folder" with it.
-            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
-                && let Some(dir) = paths.iter().find(|p| p.is_dir())
-            {
-                let _ = window.emit(EVENT_ADD_FOLDER, dir.display().to_string());
+            tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                if let Some(dir) = paths.iter().find(|p| p.is_dir()) {
+                    let _ = window.emit(EVENT_ADD_FOLDER, dir.display().to_string());
+                }
             }
+            // The user closed the window (quitting doesn't come through here).
+            tauri::WindowEvent::CloseRequested { .. } => {
+                if let Some(shell) = window.try_state::<Shell>() {
+                    shell.app.window_closed();
+                }
+            }
+            _ => {}
         })
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(Shell {
             app: app.clone(),
             sign_in: Mutex::new(None),
+            system_dark: Mutex::new(drivesync_platform::appearance::prefers_dark()),
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
@@ -149,6 +159,7 @@ fn main() {
             commands::open_url,
             commands::export_logs,
             commands::open_logs,
+            commands::folder_summary,
             commands::quit,
         ])
         .setup(move |tauri_app| {
@@ -176,6 +187,30 @@ fn main() {
                 move || sleepy.prepare_for_sleep(std::time::Duration::from_secs(3)),
                 move || awake.woke_up(),
             );
+            let looks = handle.clone();
+            drivesync_platform::appearance::watch(move |dark| {
+                if let Some(shell) = looks.try_state::<Shell>() {
+                    *shell.system_dark.lock().unwrap() = dark;
+                }
+                let _ = looks.emit(EVENT_STATE, ());
+            });
+            // Battery and metered waits change without an event: look once a minute.
+            let ticker = handle.clone();
+            let watched = app.clone();
+            let _ = std::thread::Builder::new()
+                .name("tray-ticker".into())
+                .spawn(move || {
+                    let mut waiting = watched.waiting_reason();
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_secs(60));
+                        let now = watched.waiting_reason();
+                        if now != waiting {
+                            waiting = now;
+                            let _ = ticker.emit(EVENT_STATE, ());
+                            tray::refresh(&ticker);
+                        }
+                    }
+                });
             if !background || !app.is_signed_in() {
                 show_window(&handle, None);
             }

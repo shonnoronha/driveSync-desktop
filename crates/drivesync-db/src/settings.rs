@@ -28,6 +28,8 @@ pub struct Settings {
     /// How often every folder is fully checked on both sides (the safety net behind the file watcher).
     pub sync_interval_minutes: u32,
     pub pause_on_metered: bool,
+    /// Background syncs wait while the battery is low and not charging ("Sync now" still runs).
+    pub pause_on_low_battery: bool,
     /// Used in conflict-copy names; default: this computer's host name.
     pub device_name: Option<String>,
     pub log_retention_days: u32,
@@ -42,6 +44,8 @@ pub struct Settings {
     pub max_parallel_pairs: u32,
     /// Seconds of quiet after a file change before syncing.
     pub change_delay_seconds: u32,
+    /// The "still syncing in the tray" notice was shown once, the first time the window closed.
+    pub close_notice_shown: bool,
 }
 
 impl Default for Settings {
@@ -52,6 +56,7 @@ impl Default for Settings {
             root_folder_id: None,
             sync_interval_minutes: 15,
             pause_on_metered: false,
+            pause_on_low_battery: true,
             device_name: None,
             log_retention_days: 30,
             start_on_login: true,
@@ -63,6 +68,7 @@ impl Default for Settings {
             pure_black: false,
             max_parallel_pairs: 2,
             change_delay_seconds: 3,
+            close_notice_shown: false,
         }
     }
 }

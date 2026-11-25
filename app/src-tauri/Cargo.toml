@@ -19,9 +19,11 @@ tauri-build = { version = "2", features = [] }
 drivesync-core = { path = "../../crates/drivesync-core" }
 drivesync-db = { path = "../../crates/drivesync-db" }
 drivesync-ipc = { path = "../../crates/drivesync-ipc" }
+drivesync-local = { path = "../../crates/drivesync-local" }
 drivesync-platform = { path = "../../crates/drivesync-platform" }
 drivesync-service = { path = "../../crates/drivesync-service" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"

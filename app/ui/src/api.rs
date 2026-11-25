@@ -100,6 +100,23 @@ pub fn ago(ms: i64) -> String {
     }
 }
 
+/// "15:30", or "Tue 01:30" when it isn't today.
+pub fn clock(ms: i64) -> String {
+    let d = js_sys::Date::new(&JsValue::from_f64(ms as f64));
+    let today = js_sys::Date::new_0().to_date_string() == d.to_date_string();
+    let opts = js_sys::Object::new();
+    let mut fields = vec![("hour", "2-digit"), ("minute", "2-digit")];
+    if !today {
+        fields.push(("weekday", "short"));
+    }
+    for (k, v) in fields {
+        let _ = js_sys::Reflect::set(&opts, &k.into(), &v.into());
+    }
+    d.to_locale_time_string_with_options("default", &opts)
+        .as_string()
+        .unwrap_or_default()
+}
+
 pub fn when(ms: i64) -> String {
     let d = js_sys::Date::new(&JsValue::from_f64(ms as f64));
     let opts = js_sys::Object::new();

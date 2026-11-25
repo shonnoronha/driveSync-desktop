@@ -12,8 +12,38 @@ use notify_debouncer_mini::{DebounceEventResult, Debouncer, new_debouncer};
 use crate::store::is_desktop_junk;
 
 /// Why a watcher could not (fully) watch a folder.
-#[derive(Debug, Clone)]
-pub struct WatchError(pub String);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchError {
+    pub message: String,
+    /// Linux's limit on watched folders (`fs.inotify.max_user_watches`) was reached: raising it fixes this.
+    pub limit_reached: bool,
+}
+
+impl WatchError {
+    fn other(message: String) -> Self {
+        WatchError {
+            message,
+            limit_reached: false,
+        }
+    }
+
+    pub fn from_notify(context: &str, e: &notify::Error) -> Self {
+        WatchError {
+            message: format!("{context}{e}"),
+            limit_reached: is_limit(&e.kind),
+        }
+    }
+}
+
+/// inotify reports the watch limit as `MaxFilesWatch`, or as a plain ENOSPC from `inotify_add_watch`.
+fn is_limit(kind: &notify::ErrorKind) -> bool {
+    match kind {
+        notify::ErrorKind::MaxFilesWatch => true,
+        #[cfg(target_os = "linux")]
+        notify::ErrorKind::Io(e) => e.raw_os_error() == Some(28),
+        _ => false,
+    }
+}
 
 /// Keeps one folder watched while alive. Dropping it stops the watcher.
 pub struct PairWatcher {
@@ -68,13 +98,16 @@ impl PairWatcher {
                     on_change(paths);
                 }
             }
-            Err(e) => on_error(WatchError(e.to_string())),
+            Err(e) => on_error(WatchError::from_notify("", &e)),
         };
-        let mut debouncer = new_debouncer(quiet, handler).map_err(|e| WatchError(e.to_string()))?;
+        let mut debouncer =
+            new_debouncer(quiet, handler).map_err(|e| WatchError::other(e.to_string()))?;
         debouncer
             .watcher()
             .watch(root, RecursiveMode::Recursive)
-            .map_err(|e| WatchError(format!("can't watch {}: {e}", root.display())))?;
+            .map_err(|e| {
+                WatchError::from_notify(&format!("can't watch {}: ", root.display()), &e)
+            })?;
         Ok(PairWatcher {
             _debouncer: debouncer,
             root: root.to_path_buf(),
@@ -93,4 +126,22 @@ pub fn inotify_watch_limit() -> Option<u64> {
         .trim()
         .parse()
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_watch_limit_is_told_apart_from_other_errors() {
+        let limit = notify::Error::new(notify::ErrorKind::MaxFilesWatch);
+        assert!(WatchError::from_notify("", &limit).limit_reached);
+        let missing = notify::Error::path_not_found();
+        assert!(!WatchError::from_notify("", &missing).limit_reached);
+        #[cfg(target_os = "linux")]
+        {
+            let enospc = notify::Error::io(std::io::Error::from_raw_os_error(28));
+            assert!(WatchError::from_notify("", &enospc).limit_reached);
+        }
+    }
 }
