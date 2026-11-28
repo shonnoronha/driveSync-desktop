@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 drivesync-core = { path = "../drivesync-core" }
-md-5 = "0.10"
+md-5 = "0.11"
 notify = "8"
 notify-debouncer-mini = "0.6"
 
