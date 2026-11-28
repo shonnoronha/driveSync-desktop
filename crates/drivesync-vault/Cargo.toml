@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 age = "0.11"
 bech32 = "0.9"
-bip39 = { version = "2", features = ["zeroize"] }
+bip39 = { version = "3", features = ["zeroize"] }
 base64 = "0.22"
 chacha20poly1305 = "0.10"
 hkdf = "0.12"
