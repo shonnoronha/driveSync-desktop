@@ -60,7 +60,7 @@ jobs:
 
       - name: Draft release
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@40c2ca6ddd77ba2a30bbea8f67409c0f76868d67 # v3
+        uses: softprops/action-gh-release@5b67e0445579dbbc73123f98adabbb4d44389730 # v3
         with:
           draft: true
           generate_release_notes: true
