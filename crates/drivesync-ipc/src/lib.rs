@@ -54,6 +54,10 @@ pub mod cmd {
     pub const CHECK_UPDATES: &str = "check_updates";
     /// Downloads, verifies and installs the update, then restarts the app.
     pub const INSTALL_UPDATE: &str = "install_update";
+    /// Private folders: a new key's recovery kit (→ `RecoveryKitView`), its check, and restoring a key.
+    pub const VAULT_BEGIN: &str = "vault_begin";
+    pub const VAULT_CONFIRM: &str = "vault_confirm";
+    pub const VAULT_RESTORE: &str = "vault_restore";
     pub const QUIT: &str = "quit";
 }
 
@@ -108,6 +112,8 @@ pub struct FolderView {
     pub last_sync_at: Option<i64>,
     pub progress: Option<ProgressView>,
     pub watching: bool,
+    /// End-to-end encrypted (docs/PRIVATE-FOLDERS.md).
+    pub private: bool,
     /// Linux's limit on watched folders stopped this folder being watched: how to raise it.
     pub watch_limit: Option<WatchLimitView>,
     pub pending_conflicts: usize,
@@ -180,6 +186,8 @@ pub struct AppState {
     pub next_check_at: Option<i64>,
     /// A newer version of the app, found by the last update check.
     pub update: Option<String>,
+    /// This computer has the account's private-folder key.
+    pub has_private_key: bool,
     pub folders: Vec<FolderView>,
     pub pending_conflicts: usize,
     pub settings: SettingsView,
@@ -192,10 +200,14 @@ pub struct DriveFolderView {
     pub id: String,
     pub name: String,
     pub linked_by: Option<String>,
+    pub private: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct AddFolderArgs {
+    /// A new private folder (ignored when linking: the linked folder stays what it is).
+    #[serde(default)]
+    pub private: bool,
     pub local_path: String,
     pub name: Option<String>,
     pub link_folder_id: Option<String>,
@@ -333,6 +345,23 @@ pub struct RevealArgs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UrlArgs {
     pub url: String,
+}
+
+/// A new key's 24 words and the positions (0-based) to ask back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecoveryKitView {
+    pub words: Vec<String>,
+    pub quiz: Vec<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VaultConfirmArgs {
+    pub answers: Vec<(usize, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VaultRestoreArgs {
+    pub phrase: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

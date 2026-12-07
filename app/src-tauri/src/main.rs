@@ -180,6 +180,9 @@ fn main() {
             commands::recycled,
             commands::check_updates,
             commands::install_update,
+            commands::vault_begin,
+            commands::vault_confirm,
+            commands::vault_restore,
             commands::quit,
         ])
         .setup(move |tauri_app| {

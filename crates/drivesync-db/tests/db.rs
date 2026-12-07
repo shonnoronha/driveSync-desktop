@@ -21,6 +21,7 @@ fn pair(id: &str) -> SyncPair {
         status_detail: None,
         last_sync_at: None,
         created_at: 1,
+        vault_id: None,
     }
 }
 
@@ -117,6 +118,36 @@ fn the_engine_runs_on_the_sqlite_base_and_converges() {
     db.relink("p1", None, Some("drive-2")).unwrap();
     assert_eq!(db.load_base("p1").unwrap(), None);
     assert_eq!(db.pair("p1").unwrap().unwrap().drive_folder_id, "drive-2");
+}
+
+#[test]
+fn a_version_1_database_gains_the_vault_column_and_keeps_its_pairs() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("drivesync.db");
+    Db::open(&path).unwrap().insert_pair(&pair("p1")).unwrap();
+    // Back to how version 1 looked.
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("ALTER TABLE pairs DROP COLUMN vault_id; PRAGMA user_version = 1;")
+            .unwrap();
+    }
+    let db = Db::open(&path).unwrap();
+    assert_eq!(db.schema_version(), 2);
+    let p = db.pair("p1").unwrap().unwrap();
+    assert_eq!((p.name.as_str(), p.vault_id), ("Notes", None));
+}
+
+#[test]
+fn a_private_pair_keeps_its_vault_id() {
+    let db = Db::open_in_memory().unwrap();
+    let private = SyncPair {
+        vault_id: Some("33fbbf981442da345af15099450e370b".into()),
+        ..pair("p1")
+    };
+    db.insert_pair(&private).unwrap();
+    db.insert_pair(&pair("p2")).unwrap();
+    assert_eq!(db.pair("p1").unwrap().unwrap().vault_id, private.vault_id);
+    assert_eq!(db.pair("p2").unwrap().unwrap().vault_id, None);
 }
 
 #[test]
@@ -291,7 +322,7 @@ fn a_database_from_a_newer_app_is_refused_and_reopening_keeps_data() {
     {
         let db = Db::open(&path).unwrap();
         db.insert_pair(&pair("p1")).unwrap();
-        assert_eq!(db.schema_version(), 1);
+        assert_eq!(db.schema_version(), 2);
     }
     assert_eq!(Db::open(&path).unwrap().pairs().unwrap().len(), 1);
     rusqlite::Connection::open(&path)

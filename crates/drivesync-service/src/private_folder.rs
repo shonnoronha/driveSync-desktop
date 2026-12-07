@@ -90,3 +90,70 @@ impl ContentCodec for VaultCodec {
         ENCRYPTED_MIME_TYPE
     }
 }
+
+/// What a private folder syncs through while this computer doesn't have its key: every scan reports the Drive
+/// side unavailable, so the engine pauses the folder (rule 1) and nothing is deleted on either side.
+pub struct LockedRemote {
+    pub reason: String,
+}
+
+/// The folder's pause message; the window offers "Enter recovery phrase" when it sees it.
+pub const NEEDS_PHRASE: &str = "This private folder needs your recovery phrase on this computer.";
+
+impl drivesync_core::RemoteStore for LockedRemote {
+    fn access_mode(&self) -> drivesync_core::AccessMode {
+        drivesync_core::AccessMode::AppFolder
+    }
+
+    fn scan(&self) -> StoreResult<drivesync_core::Snapshot<drivesync_core::RemoteEntry>> {
+        Ok(drivesync_core::Snapshot::Unavailable(self.reason.clone()))
+    }
+
+    fn stat(&self, _: &str) -> StoreResult<Option<drivesync_core::RemoteEntry>> {
+        Err(self.locked())
+    }
+
+    fn lookup(&self, _: &drivesync_core::RelPath) -> StoreResult<Vec<drivesync_core::RemoteEntry>> {
+        Err(self.locked())
+    }
+
+    fn create_folder(
+        &self,
+        _: &drivesync_core::RelPath,
+    ) -> StoreResult<drivesync_core::RemoteEntry> {
+        Err(self.locked())
+    }
+
+    fn upload(
+        &self,
+        _: &drivesync_core::RelPath,
+        _: Option<&str>,
+        _: i64,
+        _: &mut dyn Read,
+        _: &mut dyn FnMut() -> StoreResult<bool>,
+    ) -> StoreResult<Option<drivesync_core::RemoteEntry>> {
+        Err(self.locked())
+    }
+
+    fn download(&self, _: &str, _: &mut dyn Write) -> StoreResult<()> {
+        Err(self.locked())
+    }
+
+    fn move_to(
+        &self,
+        _: &str,
+        _: &drivesync_core::RelPath,
+    ) -> StoreResult<drivesync_core::RemoteEntry> {
+        Err(self.locked())
+    }
+
+    fn trash(&self, _: &str) -> StoreResult<()> {
+        Err(self.locked())
+    }
+}
+
+impl LockedRemote {
+    fn locked(&self) -> StoreError {
+        StoreError::io(self.reason.clone())
+    }
+}

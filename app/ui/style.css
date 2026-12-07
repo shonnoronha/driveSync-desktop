@@ -377,3 +377,16 @@ code.command {
   margin: 4px 8px; padding: 6px 12px; border: 0; border-radius: 999px; cursor: pointer; text-align: left;
   background: var(--primary-container); color: var(--on-primary-container); font: inherit; font-size: 13px;
 }
+/* ---- Private folders ---- */
+.hidden { display: none; }
+.private-row { align-items: flex-start; margin: 4px 0 8px 32px; }
+.private-row strong, .choice strong, .title { display: inline-flex; align-items: center; gap: 6px; }
+.private-row .icon, .choice strong .icon, .title .icon { width: 16px; height: 16px; }
+.chip.private { margin-top: 6px; gap: 2px; background: var(--primary-container); color: var(--on-primary-container); }
+.key-step h2 { display: flex; align-items: center; gap: 8px; }
+.phrase-words {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 16px; margin: 12px 0; padding: 14px 16px 14px 40px;
+  border-radius: 16px; background: var(--surface-high); font: 15px/1.6 ui-monospace, monospace;
+  user-select: text; -webkit-user-select: text;
+}
+.phrase-input { width: 100%; resize: vertical; font: 14px/1.5 ui-monospace, monospace; }

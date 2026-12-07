@@ -5,10 +5,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
-use drivesync_auth::{Account, ClientConfig, GoogleAuth, KeyringStore, TokenStore};
+use drivesync_auth::{Account, ClientConfig, GoogleAuth, KeyringStore, MemoryStore, TokenStore};
 use drivesync_core::*;
 use drivesync_db::*;
 use drivesync_drive::{
@@ -16,7 +16,9 @@ use drivesync_drive::{
     StorageQuota,
 };
 use drivesync_local::{FolderSummary, FsLocalStore, PairWatcher, WatchError, volume_id};
+use drivesync_vault::{MasterSecret, VaultKeys};
 
+use crate::private_folder::{LockedRemote, NEEDS_PHRASE, VaultCodec};
 use crate::runner::{PairRunner, RunResult, SyncStores};
 use crate::scheduler::{Host, Scheduler, SchedulerConfig, Trigger};
 
@@ -109,6 +111,8 @@ pub struct RecentFile {
 }
 
 pub struct AddPair {
+    /// A new private (end-to-end encrypted) folder. Linking an existing folder keeps what it is.
+    pub private: bool,
     pub local_path: PathBuf,
     /// Defaults to the local folder's name.
     pub name: Option<String>,
@@ -146,15 +150,49 @@ pub struct App {
     watch_limited: Mutex<HashSet<String>>,
     /// The account's storage, as last asked.
     storage: Mutex<Option<(Instant, StorageQuota)>>,
+    /// Private folders: the account's keys, where they are kept, and a new key waiting for its recovery kit.
+    vault: VaultSlot,
+    vault_store: Mutex<VaultStoreFor>,
+    pending_vault: Mutex<Option<MasterSecret>>,
     /// Watcher paths that arrived while their pair was syncing; checked once the run ends.
     pending_changes: Mutex<HashMap<String, Vec<PathBuf>>>,
     started: Mutex<bool>,
     stopping: AtomicBool,
 }
 
+/// The account's private-folder keys, once created or restored on this computer.
+type VaultSlot = Arc<RwLock<Option<Arc<VaultKeys>>>>;
+
+/// Where the private-folder key of a Google account (by account id) is kept: the OS keyring.
+pub type VaultStoreFor = Arc<dyn Fn(&str) -> Arc<dyn TokenStore> + Send + Sync>;
+
+/// The keyring entry of an account's private-folder key (next to the sign-in token).
+pub fn keyring_vault_store() -> VaultStoreFor {
+    Arc::new(|account_id: &str| {
+        Arc::new(KeyringStore::named(
+            drivesync_auth::keystore::SERVICE,
+            &format!("private-folders-key:{account_id}"),
+        )) as Arc<dyn TokenStore>
+    })
+}
+
+/// For tests and a portable setup: keys kept in memory, per account, for the life of the process.
+fn memory_vault_store() -> VaultStoreFor {
+    let stores: Arc<Mutex<HashMap<String, Arc<dyn TokenStore>>>> = Arc::default();
+    Arc::new(move |account_id: &str| {
+        stores
+            .lock()
+            .unwrap()
+            .entry(account_id.to_string())
+            .or_insert_with(|| Arc::new(MemoryStore::default()))
+            .clone()
+    })
+}
+
 struct Stores {
     client: Arc<DriveClient>,
     cancel: CancelFlag,
+    vault: VaultSlot,
 }
 
 impl SyncStores for Stores {
@@ -167,10 +205,19 @@ impl SyncStores for Stores {
     }
 
     fn remote(&self, pair: &SyncPair) -> Arc<dyn RemoteStore> {
-        Arc::new(DriveRemoteStore::new(
-            self.client.clone(),
-            pair.drive_folder_id.clone(),
-        ))
+        let store = DriveRemoteStore::new(self.client.clone(), pair.drive_folder_id.clone());
+        let Some(vault_id) = &pair.vault_id else {
+            return Arc::new(store);
+        };
+        match self.vault.read().unwrap().clone() {
+            Some(keys) if keys.vault_id() == vault_id => {
+                Arc::new(store.with_codec(Arc::new(VaultCodec::new(keys))))
+            }
+            // No key here, or another one: pause, never touch either side.
+            _ => Arc::new(LockedRemote {
+                reason: NEEDS_PHRASE.into(),
+            }),
+        }
     }
 }
 
@@ -284,7 +331,9 @@ impl App {
         ));
         let client =
             drivesync_drive::real_client(auth.clone() as Arc<dyn AuthProvider>, cancel.clone());
-        Self::assemble(dirs, auth, client, cancel)
+        let app = Self::assemble(dirs, auth, client, cancel)?;
+        app.set_vault_store(keyring_vault_store());
+        Ok(app)
     }
 
     /// For tests: any sign-in and Drive client (e.g. the fake Drive). The client must use `cancel`.
@@ -297,9 +346,11 @@ impl App {
         dirs.create_all()?;
         let db = Db::open(&dirs.database())?;
         let settings = Settings::load(&dirs.settings());
+        let vault: VaultSlot = Arc::default();
         let stores = Arc::new(Stores {
             client: client.clone(),
             cancel: cancel.clone(),
+            vault: vault.clone(),
         });
         Ok(Arc::new_cyclic(|me| App {
             me: me.clone(),
@@ -320,6 +371,9 @@ impl App {
             power: Mutex::default(),
             watch_limited: Mutex::default(),
             storage: Mutex::default(),
+            vault,
+            vault_store: Mutex::new(memory_vault_store()),
+            pending_vault: Mutex::default(),
             pending_changes: Mutex::default(),
             started: Mutex::new(false),
             stopping: AtomicBool::new(false),
@@ -430,6 +484,7 @@ impl App {
             s.account_id = Some(account.id.clone());
             s.root_folder_id = Some(root.clone());
         })?;
+        self.load_vault();
         self.emit(&Event::AccountChanged);
         Ok(account)
     }
@@ -443,6 +498,9 @@ impl App {
         }
         let _ = self.auth.sign_out();
         *self.storage.lock().unwrap() = None;
+        // The key stays in the keyring (signing in to this account again brings private folders back).
+        *self.vault.write().unwrap() = None;
+        *self.pending_vault.lock().unwrap() = None;
         self.db.clear_all()?;
         let keep = self.settings();
         self.update_settings(|s| {
@@ -459,6 +517,115 @@ impl App {
         }
         self.emit(&Event::AccountChanged);
         self.emit(&Event::PairsChanged);
+        Ok(())
+    }
+
+    // ---- Private folders ----
+
+    /// Where account keys are kept (the OS keyring for the real app); reloads the current account's key.
+    pub fn set_vault_store(&self, store: VaultStoreFor) {
+        *self.vault_store.lock().unwrap() = store;
+        self.load_vault();
+    }
+
+    fn account_vault_store(&self) -> Option<Arc<dyn TokenStore>> {
+        let account = self.settings().account_id?;
+        Some((self.vault_store.lock().unwrap())(&account))
+    }
+
+    /// Reads the signed-in account's key from where it is kept (nothing when it has none here yet).
+    fn load_vault(&self) {
+        let keys = self
+            .account_vault_store()
+            .and_then(|store| match store.load() {
+                Ok(found) => found,
+                Err(e) => {
+                    tracing::warn!("private-folder key: {}", e.message);
+                    None
+                }
+            })
+            .and_then(|stored| MasterSecret::from_storage(&stored).ok())
+            .map(|secret| Arc::new(secret.keys()));
+        *self.vault.write().unwrap() = keys;
+    }
+
+    /// The vault id of this computer's private-folder key, once it has one.
+    pub fn vault_id(&self) -> Option<String> {
+        self.vault
+            .read()
+            .unwrap()
+            .as_ref()
+            .map(|k| k.vault_id().to_string())
+    }
+
+    /// Starts a new key: its 24 words to save, and the 3 word positions to ask back. Nothing is stored until
+    /// [`App::confirm_vault`] gets them right.
+    pub fn begin_vault(&self) -> StoreResult<(Vec<String>, Vec<usize>)> {
+        if self.vault_id().is_some() {
+            return Err(StoreError::io(
+                "This account already has a recovery phrase.",
+            ));
+        }
+        if self.settings().account_id.is_none() {
+            return Err(StoreError::auth("Not signed in"));
+        }
+        let secret = MasterSecret::generate();
+        let phrase = secret.phrase();
+        let words = phrase.words().to_vec();
+        let quiz = phrase.quiz(3);
+        *self.pending_vault.lock().unwrap() = Some(secret);
+        Ok((words, quiz))
+    }
+
+    /// The recovery-kit check: the asked words must match. Then the key is kept and private folders can be made.
+    pub fn confirm_vault(&self, answers: &[(usize, String)]) -> StoreResult<()> {
+        let mut pending = self.pending_vault.lock().unwrap();
+        let secret = pending.as_ref().ok_or_else(|| {
+            StoreError::io("Start again: no recovery phrase is waiting to be saved.")
+        })?;
+        let answers: Vec<(usize, &str)> = answers.iter().map(|(i, w)| (*i, w.as_str())).collect();
+        if !secret.phrase().confirms(&answers) {
+            return Err(StoreError::io(
+                "Those words don't match the recovery phrase. Check your copy and try again.",
+            ));
+        }
+        self.keep_vault(secret)?;
+        *pending = None;
+        Ok(())
+    }
+
+    /// Another computer: the 24 words bring back the account's key. Refused when they don't open the private
+    /// folders already synced here.
+    pub fn restore_vault(&self, phrase: &str) -> StoreResult<()> {
+        let secret =
+            MasterSecret::from_phrase(phrase).map_err(|e| StoreError::io(e.to_string()))?;
+        let id = secret.keys().vault_id().to_string();
+        let mismatched = self
+            .db
+            .pairs()?
+            .into_iter()
+            .filter_map(|p| p.vault_id)
+            .any(|v| v != id);
+        if mismatched {
+            return Err(StoreError::io(
+                "That recovery phrase doesn't open the private folders synced on this computer.",
+            ));
+        }
+        self.keep_vault(&secret)?;
+        // Folders that were waiting for the phrase can sync now.
+        for pair in self.db.pairs()?.iter().filter(|p| p.vault_id.is_some()) {
+            self.sync_now(&pair.id);
+        }
+        Ok(())
+    }
+
+    fn keep_vault(&self, secret: &MasterSecret) -> StoreResult<()> {
+        let store = self
+            .account_vault_store()
+            .ok_or_else(|| StoreError::auth("Not signed in"))?;
+        store.save(&secret.to_storage())?;
+        *self.vault.write().unwrap() = Some(Arc::new(secret.keys()));
+        self.emit(&Event::AccountChanged);
         Ok(())
     }
 
@@ -581,7 +748,7 @@ impl App {
             .name
             .filter(|n| !n.trim().is_empty())
             .unwrap_or(local_name.clone());
-        let (pair_id, folder_id) = match request.link_folder_id {
+        let (pair_id, folder_id, vault_id) = match request.link_folder_id {
             Some(folder_id) => {
                 if self
                     .db
@@ -599,13 +766,44 @@ impl App {
                     .pair_folders(&root)?
                     .into_iter()
                     .find(|f| f.folder_id == folder_id);
+                let vault_id = existing.as_ref().and_then(|f| f.vault_id.clone());
+                match (&vault_id, self.vault_id()) {
+                    (Some(_), None) => {
+                        return Err(StoreError::io(
+                            "That's a private folder. Enter your recovery phrase on this computer first.",
+                        ));
+                    }
+                    (Some(theirs), Some(ours)) if *theirs != ours => {
+                        return Err(StoreError::io(
+                            "That private folder was made with a different recovery phrase.",
+                        ));
+                    }
+                    (None, _) if request.private => {
+                        return Err(StoreError::io(
+                            "An existing folder can't be made private. Create a new private folder instead.",
+                        ));
+                    }
+                    _ => {}
+                }
                 let id = existing.and_then(|f| f.pair_id).unwrap_or_else(new_pair_id);
-                (id, folder_id)
+                (id, folder_id, vault_id)
             }
             None => {
+                let vault_id = if request.private {
+                    Some(self.vault_id().ok_or_else(|| {
+                        StoreError::io("Save your recovery kit before making a private folder.")
+                    })?)
+                } else {
+                    None
+                };
                 let id = new_pair_id();
-                let folder = self.folders.create_pair_folder(&root, &local_name, &id)?;
-                (id, folder.folder_id)
+                let folder = self.folders.create_pair_folder(
+                    &root,
+                    &local_name,
+                    &id,
+                    vault_id.as_deref(),
+                )?;
+                (id, folder.folder_id, vault_id)
             }
         };
         if self.db.pair(&pair_id)?.is_some() {
@@ -626,6 +824,7 @@ impl App {
             status_detail: None,
             last_sync_at: None,
             created_at: now_ms(),
+            vault_id,
         };
         self.db.insert_pair(&pair)?;
         self.refresh_watchers();
@@ -695,9 +894,12 @@ impl App {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or(pair.name.clone());
-        let folder = self
-            .folders
-            .create_pair_folder(&self.root_id()?, &local_name, &pair.id)?;
+        let folder = self.folders.create_pair_folder(
+            &self.root_id()?,
+            &local_name,
+            &pair.id,
+            pair.vault_id.as_deref(),
+        )?;
         self.db.relink(pair_id, None, Some(&folder.folder_id))?;
         self.emit(&Event::PairsChanged);
         self.sync_now(pair_id);

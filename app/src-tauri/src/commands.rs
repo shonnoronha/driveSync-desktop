@@ -71,6 +71,7 @@ pub fn state(shell: &Shell) -> AppState {
         }),
         system_dark: *shell.system_dark.lock().unwrap(),
         update: shell.update.lock().unwrap().clone(),
+        has_private_key: app.vault_id().is_some(),
         next_check_at: app
             .next_check()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -155,6 +156,7 @@ pub async fn drive_folders(shell: State<'_, Shell>) -> Res<Vec<DriveFolderView>>
                 id: c.folder.folder_id,
                 name: c.folder.name,
                 linked_by: c.linked_by,
+                private: c.folder.vault_id.is_some(),
             })
             .collect())
     })
@@ -167,6 +169,7 @@ pub async fn add_folder(shell: State<'_, Shell>, args: AddFolderArgs) -> Res<Fol
     blocking(move || {
         let pair = app
             .add_pair(AddPair {
+                private: args.private,
                 local_path: PathBuf::from(&args.local_path),
                 name: args.name,
                 link_folder_id: args.link_folder_id,
@@ -534,6 +537,41 @@ pub async fn check_updates(handle: AppHandle) -> Res<Option<String>> {
 #[tauri::command]
 pub async fn install_update(handle: AppHandle) -> Res<()> {
     blocking(move || crate::updates::install(&handle)).await
+}
+
+/// "Make a private folder" without a key yet: a new key's 24 words and the 3 positions to ask back.
+#[tauri::command]
+pub fn vault_begin(shell: State<'_, Shell>) -> Res<RecoveryKitView> {
+    let (words, quiz) = shell.app.begin_vault().map_err(|e| e.message)?;
+    Ok(RecoveryKitView { words, quiz })
+}
+
+/// The recovery-kit check; on success the key is kept in the keyring.
+#[tauri::command]
+pub fn vault_confirm(
+    handle: AppHandle,
+    shell: State<'_, Shell>,
+    args: VaultConfirmArgs,
+) -> Res<()> {
+    shell
+        .app
+        .confirm_vault(&args.answers)
+        .map_err(|e| e.message)?;
+    let _ = handle.emit(EVENT_STATE, ());
+    Ok(())
+}
+
+/// Another computer: the 24 words bring the key back.
+#[tauri::command]
+pub async fn vault_restore(
+    handle: AppHandle,
+    shell: State<'_, Shell>,
+    args: VaultRestoreArgs,
+) -> Res<()> {
+    let app = shell.app.clone();
+    blocking(move || app.restore_vault(&args.phrase).map_err(|e| e.message)).await?;
+    let _ = handle.emit(EVENT_STATE, ());
+    Ok(())
 }
 
 #[tauri::command]

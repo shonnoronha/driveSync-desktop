@@ -397,6 +397,10 @@ pub const KEY_ROLE: &str = "role";
 pub const KEY_PAIR_ID: &str = "pairId";
 pub const ROLE_ROOT: &str = "root";
 pub const ROLE_PAIR: &str = "pair";
+/// A private (end-to-end encrypted) pair folder. Versions without private folders look for `pair` only.
+pub const ROLE_PRIVATE_PAIR: &str = "privatePair";
+/// On a private pair folder: the vault id of the key that opens it.
+pub const KEY_VAULT_ID: &str = "vaultId";
 const MY_DRIVE: &str = "root";
 const DEFAULT_PAIR_NAME: &str = "Folder";
 
@@ -413,6 +417,8 @@ pub struct PairFolder {
     pub folder_id: String,
     pub name: String,
     pub pair_id: Option<String>,
+    /// Set for a private folder: the id of the key that opens it.
+    pub vault_id: Option<String>,
 }
 
 /// The root and pair folders are found by private `appProperties` tags and tracked by id, so the user may rename
@@ -480,12 +486,26 @@ impl DriveSyncFolders {
             .into_iter()
             .filter(|f| {
                 f.is_folder()
-                    && f.app_properties.get(KEY_ROLE).map(String::as_str) == Some(ROLE_PAIR)
+                    && matches!(
+                        f.app_properties.get(KEY_ROLE).map(String::as_str),
+                        Some(ROLE_PAIR | ROLE_PRIVATE_PAIR)
+                    )
             })
-            .map(|f| PairFolder {
-                folder_id: f.id.clone(),
-                name: f.name.clone(),
-                pair_id: f.app_properties.get(KEY_PAIR_ID).cloned(),
+            .map(|f| {
+                let private =
+                    f.app_properties.get(KEY_ROLE).map(String::as_str) == Some(ROLE_PRIVATE_PAIR);
+                PairFolder {
+                    folder_id: f.id.clone(),
+                    name: f.name.clone(),
+                    pair_id: f.app_properties.get(KEY_PAIR_ID).cloned(),
+                    // A private folder without a vault id can't be opened by any key: still private.
+                    vault_id: private.then(|| {
+                        f.app_properties
+                            .get(KEY_VAULT_ID)
+                            .cloned()
+                            .unwrap_or_default()
+                    }),
+                }
             })
             .collect();
         out.sort_by(|a, b| drivesync_core::utf16_cmp(&a.name, &b.name));
@@ -493,12 +513,13 @@ impl DriveSyncFolders {
     }
 
     /// Creates the folder for a new pair, named after the local folder. Drive allows duplicate names, but the app
-    /// appends " (2)", " (3)", ... so the user can tell them apart.
+    /// appends " (2)", " (3)", ... so the user can tell them apart. With `vault_id`, a private folder.
     pub fn create_pair_folder(
         &self,
         root_id: &str,
         local_folder_name: &str,
         pair_id: &str,
+        vault_id: Option<&str>,
     ) -> StoreResult<PairFolder> {
         let taken: HashSet<String> = self
             .client
@@ -512,15 +533,20 @@ impl DriveSyncFolders {
             local_folder_name
         };
         let name = unique_name(wanted, &taken);
-        let props = BTreeMap::from([
+        let mut props = BTreeMap::from([
             (KEY_ROLE.to_string(), ROLE_PAIR.to_string()),
             (KEY_PAIR_ID.to_string(), pair_id.to_string()),
         ]);
+        if let Some(vault_id) = vault_id {
+            props.insert(KEY_ROLE.to_string(), ROLE_PRIVATE_PAIR.to_string());
+            props.insert(KEY_VAULT_ID.to_string(), vault_id.to_string());
+        }
         let folder = self.client.create_folder(&name, root_id, Some(props))?;
         Ok(PairFolder {
             folder_id: folder.id,
             name: folder.name,
             pair_id: Some(pair_id.into()),
+            vault_id: vault_id.map(String::from),
         })
     }
 }

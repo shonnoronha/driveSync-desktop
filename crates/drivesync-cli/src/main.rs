@@ -193,6 +193,7 @@ fn run(args: &[String], dirs: AppDirs) -> Result<()> {
             };
             let pair = app
                 .add_pair(AddPair {
+                    private: false,
                     local_path: PathBuf::from(path),
                     name: option(rest, "--name"),
                     link_folder_id: option(rest, "--link"),

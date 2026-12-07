@@ -419,12 +419,14 @@ fn pair_folders_get_tags_and_unique_names() {
     let folders = DriveSyncFolders::new(r.client.clone());
     let root = folders.find_or_create_root().unwrap();
     let a = folders
-        .create_pair_folder(&root, "Notes", "uuid-1")
+        .create_pair_folder(&root, "Notes", "uuid-1", None)
         .unwrap();
     let b = folders
-        .create_pair_folder(&root, "Notes", "uuid-2")
+        .create_pair_folder(&root, "Notes", "uuid-2", None)
         .unwrap();
-    let blank = folders.create_pair_folder(&root, "  ", "uuid-3").unwrap();
+    let blank = folders
+        .create_pair_folder(&root, "  ", "uuid-3", None)
+        .unwrap();
     assert_eq!(
         (a.name.as_str(), b.name.as_str(), blank.name.as_str()),
         ("Notes", "Notes (2)", "Folder")

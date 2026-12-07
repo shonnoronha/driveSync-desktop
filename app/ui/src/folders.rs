@@ -61,7 +61,10 @@ fn FolderCard(folder: FolderView) -> impl IntoView {
         <button class="card folder-card" class:selected=selected on:click=move |_| c.selected.set(Some(id.clone()))>
             <span class="tile">{icon(icons::FOLDER_FILL)}</span>
             <span class="card-body">
-                <span class="title">{folder.name.clone()}</span>
+                <span class="title">
+                    {folder.private.then(|| icon(icons::LOCK))}
+                    {folder.name.clone()}
+                </span>
                 <span class="subtitle">{folder.local_path.clone()}</span>
                 <span class=format!("status {}", status_class(folder.status))>
                     <span class="dot"></span>
@@ -252,6 +255,11 @@ fn FolderDetailView(id: String) -> impl IntoView {
                                 <div>
                                     <h1>{folder.name.clone()}</h1>
                                     <p class="subtitle">{folder.local_path.clone()}</p>
+                                    {folder.private.then(|| view! {
+                                        <span class="chip private" title="Google Drive stores only encrypted contents. Preview, not independently audited.">
+                                            {icon(icons::LOCK)}"Private · preview"
+                                        </span>
+                                    })}
                                 </div>
                                 <div class="actions">
                                     <button
@@ -366,10 +374,14 @@ fn Attention(folder: FolderView) -> impl IntoView {
         }
         Status::NeedsAttention => {
             let lower = detail.to_lowercase();
-            let local_problem = lower.contains("computer")
-                || lower.contains("not connected")
-                || lower.contains("folder can't be read");
+            let phrase_problem = lower.contains("recovery phrase");
+            let local_problem = !phrase_problem
+                && (lower.contains("computer")
+                    || lower.contains("not connected")
+                    || lower.contains("folder can't be read"));
             let drive_problem = lower.contains("drive folder");
+            let entering = RwSignal::new(false);
+            let entered = Callback::new(move |_| entering.set(false));
             let (a, b, d) = (id.clone(), id.clone(), id.clone());
             view! {
                 <div class="banner warn">
@@ -378,6 +390,21 @@ fn Attention(folder: FolderView) -> impl IntoView {
                         <strong>"Syncing is paused for this folder"</strong>
                         <p>{detail}" Nothing was deleted."</p>
                         <div class="actions">
+                            {phrase_problem
+                                .then(|| {
+                                    view! {
+                                        <button class="filled-button" on:click=move |_| entering.set(true)>
+                                            "Enter recovery phrase"
+                                        </button>
+                                    }
+                                })}
+                            <Show when=move || entering.get()>
+                                <div class="scrim" on:click=move |_| entering.set(false)>
+                                    <div class="dialog" role="dialog" aria-label="Enter recovery phrase" on:click=|e| e.stop_propagation()>
+                                        <EnterPhrase on_done=entered on_cancel=entered />
+                                    </div>
+                                </div>
+                            </Show>
                             {local_problem
                                 .then(|| {
                                     let a = a.clone();
@@ -847,6 +874,9 @@ pub fn AddFolderDialog() -> impl IntoView {
     let drive: RwSignal<Option<Vec<DriveFolderView>>> = RwSignal::new(None);
     let busy = RwSignal::new(false);
     let error: RwSignal<Option<String>> = RwSignal::new(None);
+    let private = RwSignal::new(false);
+    // The key step a private folder needs first: the recovery kit (a new key) or the phrase (another computer).
+    let step = RwSignal::new(KeyStep::None);
     // What the chosen folder holds: `None` while counting.
     let summary: RwSignal<Option<Result<FolderSummaryView, String>>> = RwSignal::new(None);
     let choose = move |p: String| {
@@ -899,8 +929,9 @@ pub fn AddFolderDialog() -> impl IntoView {
             }
         });
     };
-    let add = move |_| {
+    let do_add = move || {
         let args = AddFolderArgs {
+            private: link.get_untracked().is_none() && private.get_untracked(),
             local_path: path.get_untracked(),
             name: Some(name.get_untracked()).filter(|n| !n.trim().is_empty()),
             link_folder_id: link.get_untracked(),
@@ -922,9 +953,40 @@ pub fn AddFolderDialog() -> impl IntoView {
             busy.set(false);
         });
     };
+    let linked_private = move || {
+        let id = link.get()?;
+        drive
+            .get()?
+            .into_iter()
+            .find(|d| d.id == id)
+            .map(|d| d.private)
+    };
+    let add = move |_| {
+        error.set(None);
+        let has_key = c.state.get_untracked().is_some_and(|s| s.has_private_key);
+        let new_private = link.get_untracked().is_none() && private.get_untracked();
+        if !has_key && new_private {
+            step.set(KeyStep::Kit);
+        } else if !has_key && linked_private() == Some(true) {
+            step.set(KeyStep::Phrase);
+        } else {
+            do_add();
+        }
+    };
+    let key_done = Callback::new(move |_| {
+        step.set(KeyStep::None);
+        do_add();
+    });
+    let key_cancel = Callback::new(move |_| step.set(KeyStep::None));
     view! {
         <div class="scrim" on:click=move |_| c.adding.set(false)>
             <div class="dialog" role="dialog" aria-label="Add folder" on:click=|e| e.stop_propagation()>
+                {move || match step.get() {
+                    KeyStep::Kit => Some(view! { <RecoveryKit on_done=key_done on_cancel=key_cancel /> }.into_any()),
+                    KeyStep::Phrase => Some(view! { <EnterPhrase on_done=key_done on_cancel=key_cancel /> }.into_any()),
+                    KeyStep::None => None,
+                }}
+                <div class="add-form" class:hidden=move || step.get() != KeyStep::None>
                 <h2>"Add folder"</h2>
                 <label class="field-label">"Folder on this computer"</label>
                 <div class="pick-row">
@@ -970,6 +1032,17 @@ pub fn AddFolderDialog() -> impl IntoView {
                             <span class="quiet">"Named after the folder on this computer"</span>
                         </span>
                     </label>
+                    <Show when=move || link.get().is_none()>
+                        <label class="switch-row private-row">
+                            <input type="checkbox" prop:checked=move || private.get() on:change=move |ev| private.set(event_target_checked(&ev)) />
+                            <span>
+                                <strong>{icon(icons::LOCK)}" Private: end-to-end encrypted"</strong>
+                                <span class="quiet">
+                                    "Google Drive stores only scrambled file contents; names stay readable. You'll save a 24-word recovery phrase. Preview, not independently audited."
+                                </span>
+                            </span>
+                        </label>
+                    </Show>
                     {move || {
                         drive
                             .get()
@@ -989,7 +1062,11 @@ pub fn AddFolderDialog() -> impl IntoView {
                                             on:change=move |_| link.set(Some(id2.clone()))
                                         />
                                         <span>
-                                            <strong>{format!("Link \"{}\"", d.name)}</strong>
+                                            <strong>
+                                                {d.private.then(|| icon(icons::LOCK))}
+                                                {format!("Link \"{}\"", d.name)}
+                                                {d.private.then_some(" (private)")}
+                                            </strong>
                                             <span class="quiet">
                                                 {match d.linked_by {
                                                     Some(n) => format!("Already synced with {n}"),
@@ -1017,6 +1094,151 @@ pub fn AddFolderDialog() -> impl IntoView {
                         {move || if busy.get() { "Adding…" } else { "Add folder" }}
                     </button>
                 </div>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyStep {
+    None,
+    Kit,
+    Phrase,
+}
+
+/// The mandatory recovery kit: the 24 words of a new key, then three of them typed back. The key is kept only
+/// after the check passes.
+#[component]
+fn RecoveryKit(on_done: Callback<()>, on_cancel: Callback<()>) -> impl IntoView {
+    let kit: RwSignal<Option<Result<RecoveryKitView, String>>> = RwSignal::new(None);
+    let saved = RwSignal::new(false);
+    let answers: RwSignal<Vec<String>> = RwSignal::new(vec![String::new(); 3]);
+    let error: RwSignal<Option<String>> = RwSignal::new(None);
+    spawn_local(async move {
+        kit.set(Some(
+            api::invoke0::<RecoveryKitView>(cmd::VAULT_BEGIN).await,
+        ));
+    });
+    let check = move |_| {
+        let Some(Ok(k)) = kit.get_untracked() else {
+            return;
+        };
+        let args = VaultConfirmArgs {
+            answers: k
+                .quiz
+                .iter()
+                .copied()
+                .zip(answers.get_untracked())
+                .collect(),
+        };
+        spawn_local(async move {
+            match api::invoke::<_, ()>(cmd::VAULT_CONFIRM, &args).await {
+                Ok(()) => {
+                    ctx().refresh();
+                    on_done.run(());
+                }
+                Err(e) => error.set(Some(e)),
+            }
+        });
+    };
+    view! {
+        <div class="key-step">
+            <h2>{icon(icons::LOCK)}" Your recovery phrase"</h2>
+            {move || match kit.get() {
+                None => view! { <p class="quiet">"Making your key…"</p> }.into_any(),
+                Some(Err(e)) => view! { <p class="error-text">{e}</p> }.into_any(),
+                Some(Ok(k)) if !saved.get() => view! {
+                    <p>
+                        "These 24 words are the key to all your private folders. Write them down, in order, or keep them in a password manager. You'll need them on every other computer."
+                    </p>
+                    <ol class="phrase-words">
+                        {k.words.into_iter().map(|w| view! { <li>{w}</li> }).collect_view()}
+                    </ol>
+                    <p class="warn-text">
+                        "Anyone with these words can read your private folders. If you lose all your computers and these words, the files can't be recovered: not by us, not by Google."
+                    </p>
+                    <div class="actions end">
+                        <button class="text-button" on:click=move |_| on_cancel.run(())>"Cancel"</button>
+                        <button class="filled-button" on:click=move |_| saved.set(true)>"I've saved them"</button>
+                    </div>
+                }
+                .into_any(),
+                Some(Ok(k)) => view! {
+                    <p>"To be sure your copy is right, type these words from it."</p>
+                    {k.quiz
+                        .iter()
+                        .enumerate()
+                        .map(|(n, &pos)| {
+                            view! {
+                                <label class="field-label">{format!("Word {}", pos + 1)}</label>
+                                <input
+                                    class="field"
+                                    autocomplete="off"
+                                    spellcheck="false"
+                                    prop:value=move || answers.get()[n].clone()
+                                    on:input=move |ev| {
+                                        let v = event_target_value(&ev);
+                                        answers.update(|a| a[n] = v);
+                                    }
+                                />
+                            }
+                        })
+                        .collect_view()}
+                    {move || error.get().map(|e| view! { <p class="error-text">{e}</p> })}
+                    <div class="actions end">
+                        <button class="text-button" on:click=move |_| { error.set(None); saved.set(false) }>"Show the words again"</button>
+                        <button class="filled-button" on:click=check>"Check and continue"</button>
+                    </div>
+                }
+                .into_any(),
+            }}
+        </div>
+    }
+}
+
+/// Another computer: the 24 words bring the account's key back.
+#[component]
+pub fn EnterPhrase(on_done: Callback<()>, on_cancel: Callback<()>) -> impl IntoView {
+    let phrase = RwSignal::new(String::new());
+    let busy = RwSignal::new(false);
+    let error: RwSignal<Option<String>> = RwSignal::new(None);
+    let submit = move |_| {
+        let args = VaultRestoreArgs {
+            phrase: phrase.get_untracked(),
+        };
+        busy.set(true);
+        spawn_local(async move {
+            match api::invoke::<_, ()>(cmd::VAULT_RESTORE, &args).await {
+                Ok(()) => {
+                    phrase.set(String::new());
+                    ctx().refresh();
+                    on_done.run(());
+                }
+                Err(e) => error.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+    view! {
+        <div class="key-step">
+            <h2>{icon(icons::LOCK)}" Enter your recovery phrase"</h2>
+            <p>"Private folders open with the 24 words you saved when you made your first private folder."</p>
+            <textarea
+                class="field phrase-input"
+                rows="4"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="word1 word2 word3 …"
+                prop:value=move || phrase.get()
+                on:input=move |ev| phrase.set(event_target_value(&ev))
+            ></textarea>
+            {move || error.get().map(|e| view! { <p class="error-text">{e}</p> })}
+            <div class="actions end">
+                <button class="text-button" on:click=move |_| on_cancel.run(())>"Cancel"</button>
+                <button class="filled-button" disabled=move || busy.get() on:click=submit>
+                    {move || if busy.get() { "Checking…" } else { "Continue" }}
+                </button>
             </div>
         </div>
     }

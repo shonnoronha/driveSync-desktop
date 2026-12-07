@@ -8,7 +8,8 @@ use drivesync_core::plan::{ConflictKind, ConflictResolution, SkipReason};
 use drivesync_core::*;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-const SCHEMA_VERSION: i32 = 1;
+/// One schema version per migration, so adding a migration can never leave this behind.
+const SCHEMA_VERSION: i32 = MIGRATIONS.len() as i32;
 
 const MIGRATIONS: &[&str] = &[
     // v1
@@ -73,6 +74,10 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (pair_id, path)
     );
     "#,
+    // v2: private folders (NULL: a plain folder).
+    r#"
+    ALTER TABLE pairs ADD COLUMN vault_id TEXT;
+    "#,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -115,6 +120,8 @@ pub struct SyncPair {
     pub status_detail: Option<String>,
     pub last_sync_at: Option<i64>,
     pub created_at: i64,
+    /// A private folder: the id of the key that opens it (docs/PRIVATE-FOLDERS.md).
+    pub vault_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -264,7 +271,7 @@ impl Db {
             .execute(
                 "INSERT INTO pairs (id, name, local_path, local_volume, drive_folder_id, direction, conflict_policy,
                  mirror_deletions, mass_delete_min_files, mass_delete_min_fraction, enabled, has_base, status,
-                 status_detail, last_sync_at, created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+                 status_detail, last_sync_at, created_at, vault_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
                 params![
                     pair.id,
                     pair.name,
@@ -281,7 +288,8 @@ impl Db {
                     pair.status.text(),
                     pair.status_detail,
                     pair.last_sync_at,
-                    pair.created_at
+                    pair.created_at,
+                    pair.vault_id
                 ],
             )
             .map_err(db_err)?;
@@ -314,6 +322,7 @@ impl Db {
             status_detail: r.get("status_detail")?,
             last_sync_at: r.get("last_sync_at")?,
             created_at: r.get("created_at")?,
+            vault_id: r.get("vault_id")?,
         })
     }
 

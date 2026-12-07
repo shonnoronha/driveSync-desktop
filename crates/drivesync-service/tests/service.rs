@@ -11,6 +11,7 @@ use drivesync_drive::fake::{FAKE_BASE_URL, FakeDrive};
 use drivesync_drive::store::{KEY_PAIR_ID, KEY_ROLE, ROLE_PAIR};
 use drivesync_drive::{BackoffPolicy, DriveClient, Http, StaticToken};
 use drivesync_service::*;
+use drivesync_vault::MasterSecret;
 use tempfile::TempDir;
 
 fn wait_until(what: &str, timeout: Duration, mut f: impl FnMut() -> bool) {
@@ -220,10 +221,14 @@ impl Notifier for Notices {
 }
 
 fn rig() -> Rig {
+    rig_on(Arc::new(FakeDrive::new()))
+}
+
+/// Another computer of the same account: its own folders and data, the same Drive.
+fn rig_on(drive: Arc<FakeDrive>) -> Rig {
     let home = TempDir::new().unwrap();
     let folders = TempDir::new_in(std::env::var("HOME").unwrap_or("/tmp".into()))
         .unwrap_or_else(|_| TempDir::new().unwrap());
-    let drive = Arc::new(FakeDrive::new());
     let cancel = CancelFlag::new();
     let http = Http::new(
         drive.clone(),
@@ -269,6 +274,7 @@ fn add(
     link: Option<String>,
 ) -> StoreResult<drivesync_db::SyncPair> {
     app.add_pair(AddPair {
+        private: false,
         local_path: path,
         name: None,
         link_folder_id: link,
@@ -792,6 +798,153 @@ fn closing_the_window_says_once_that_syncing_goes_on() {
         notices.0.lock().unwrap().is_empty(),
         "nothing keeps running, so nothing to say"
     );
+}
+
+// ---- Private folders ----
+
+/// Makes the account's key the way the window does: the recovery kit, then its check.
+fn make_key(app: &App) -> Vec<String> {
+    let (words, quiz) = app.begin_vault().unwrap();
+    let answers: Vec<(usize, String)> = quiz.iter().map(|&i| (i, words[i].clone())).collect();
+    app.confirm_vault(&answers).unwrap();
+    words
+}
+
+fn add_private(
+    app: &App,
+    path: std::path::PathBuf,
+    link: Option<String>,
+) -> StoreResult<drivesync_db::SyncPair> {
+    app.add_pair(AddPair {
+        private: true,
+        local_path: path,
+        name: None,
+        link_folder_id: link,
+        settings: PairSettings::default(),
+    })
+}
+
+#[test]
+fn the_recovery_kit_must_be_checked_before_the_key_is_kept() {
+    let r = rig();
+    let local = mk(&r.folders, "Secret");
+    assert!(
+        add_private(&r.app, local.clone(), None).is_err(),
+        "no private folder before the recovery kit"
+    );
+    let (words, quiz) = r.app.begin_vault().unwrap();
+    assert_eq!(words.len(), 24);
+    let wrong: Vec<(usize, String)> = quiz.iter().map(|&i| (i, "wrong".to_string())).collect();
+    assert!(r.app.confirm_vault(&wrong).is_err());
+    assert_eq!(r.app.vault_id(), None, "nothing kept after a wrong answer");
+    let right: Vec<(usize, String)> = quiz.iter().map(|&i| (i, words[i].clone())).collect();
+    r.app.confirm_vault(&right).unwrap();
+    assert!(r.app.vault_id().is_some());
+    assert!(r.app.begin_vault().is_err(), "one key per account");
+}
+
+#[test]
+fn a_private_folder_syncs_encrypted_to_a_second_computer_with_the_phrase() {
+    let a = rig();
+    let words = make_key(&a.app);
+    let local_a = mk(&a.folders, "Journal");
+    std::fs::write(local_a.join("day1.txt"), "dear diary").unwrap();
+    let pair = add_private(&a.app, local_a.clone(), None).unwrap();
+    assert_eq!(pair.vault_id, a.app.vault_id());
+    a.app.run_pair(&pair.id, Trigger::User, &|_| {});
+
+    // Drive: a private pair folder, and only encrypted bytes.
+    let folder = a.drive.file(&pair.drive_folder_id).unwrap();
+    assert_eq!(
+        folder.app_properties.get("role").map(String::as_str),
+        Some("privatePair")
+    );
+    assert_eq!(
+        folder.app_properties.get("vaultId"),
+        a.app.vault_id().as_ref()
+    );
+    let file = a.drive.children(&pair.drive_folder_id)["day1.txt"].clone();
+    assert!(
+        !a.drive
+            .bytes(&file)
+            .unwrap()
+            .windows(10)
+            .any(|w| w == b"dear diary")
+    );
+
+    // A second computer sees the folder, but can't link it without the phrase.
+    let b = rig_on(a.drive.clone());
+    let choice = b
+        .app
+        .drive_folders()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.folder.folder_id == pair.drive_folder_id)
+        .unwrap();
+    assert!(choice.folder.vault_id.is_some());
+    let local_b = mk(&b.folders, "Journal");
+    assert!(add_private(&b.app, local_b.clone(), Some(pair.drive_folder_id.clone())).is_err());
+
+    // With the phrase (typed messily), it links, and the file arrives readable.
+    b.app
+        .restore_vault(&format!("  {}  ", words.join("  ").to_uppercase()))
+        .unwrap();
+    let linked = add(&b.app, local_b.clone(), Some(pair.drive_folder_id.clone())).unwrap();
+    assert_eq!(linked.id, pair.id);
+    assert_eq!(linked.vault_id, pair.vault_id, "linking keeps it private");
+    b.app.run_pair(&linked.id, Trigger::User, &|_| {});
+    assert_eq!(
+        std::fs::read_to_string(local_b.join("day1.txt")).unwrap(),
+        "dear diary"
+    );
+}
+
+#[test]
+fn another_phrase_or_no_key_never_opens_or_touches_a_private_folder() {
+    let a = rig();
+    let words = make_key(&a.app);
+    let local_a = mk(&a.folders, "Vault");
+    std::fs::write(local_a.join("x.txt"), "x").unwrap();
+    let pair = add_private(&a.app, local_a, None).unwrap();
+    a.app.run_pair(&pair.id, Trigger::User, &|_| {});
+
+    // A computer with a different key can't link it.
+    let c = rig_on(a.drive.clone());
+    make_key(&c.app);
+    let local_c = mk(&c.folders, "Vault");
+    assert!(add(&c.app, local_c, Some(pair.drive_folder_id.clone())).is_err());
+
+    // A computer that had the key and lost it (the keyring was wiped): the folder pauses, nothing is deleted.
+    let b = rig_on(a.drive.clone());
+    b.app.restore_vault(&words.join(" ")).unwrap();
+    let local_b = mk(&b.folders, "Vault");
+    let linked = add(&b.app, local_b.clone(), Some(pair.drive_folder_id.clone())).unwrap();
+    b.app.run_pair(&linked.id, Trigger::User, &|_| {});
+    assert!(local_b.join("x.txt").exists());
+    // A fresh key store stands in for the wiped keyring.
+    b.app.set_vault_store(Arc::new(|_: &str| {
+        Arc::new(MemoryStore::default()) as Arc<dyn TokenStore>
+    }));
+    assert_eq!(b.app.vault_id(), None);
+    std::fs::remove_file(local_b.join("x.txt")).unwrap();
+    assert!(matches!(
+        b.app.run_pair(&linked.id, Trigger::User, &|_| {}),
+        RunResult::NeedsUser(_)
+    ));
+    let paused = b.app.pairs().unwrap().remove(0);
+    assert_eq!(paused.status, PairStatus::NeedsAttention);
+    assert!(paused.status_detail.unwrap().contains("recovery phrase"));
+    let id = a.drive.children(&pair.drive_folder_id)["x.txt"].clone();
+    assert!(
+        !a.drive.file(&id).unwrap().trashed,
+        "the local delete wasn't sent while locked"
+    );
+
+    // A phrase that doesn't open it is refused; the right one unlocks it.
+    let other = MasterSecret::generate().phrase().to_text().to_string();
+    assert!(b.app.restore_vault(&other).is_err());
+    b.app.restore_vault(&words.join(" ")).unwrap();
+    assert_eq!(b.app.vault_id(), a.app.vault_id());
 }
 
 fn zip_text(path: &std::path::Path) -> HashMap<String, String> {

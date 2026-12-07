@@ -89,6 +89,7 @@ pub fn folder(app: &App, p: &SyncPair, conflicts: &[StoredConflict]) -> FolderVi
         status_detail: p.status_detail.clone(),
         last_sync_at: p.last_sync_at,
         progress,
+        private: p.vault_id.is_some(),
         watching: app.is_watching(&p.id),
         watch_limit: app.watch_limit_reached(&p.id).then(|| {
             let current = drivesync_local::inotify_watch_limit();
