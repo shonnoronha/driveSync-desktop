@@ -8,11 +8,11 @@ use std::io::{ErrorKind, Read, Write};
 use age::secrecy::ExposeSecret;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use bech32::{ToBase32, Variant};
+use bech32::{Bech32, Hrp};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use hkdf::Hkdf;
-use rand::RngCore;
+use rand::TryRng;
 use rand::seq::index::sample;
 use sha2::Sha256;
 use zeroize::Zeroizing;
@@ -77,7 +77,7 @@ impl MasterSecret {
     /// A new secret from the operating system's random number generator.
     pub fn generate() -> Self {
         let mut bytes = Zeroizing::new([0u8; 32]);
-        rand::rngs::OsRng.fill_bytes(&mut *bytes);
+        os_random(&mut bytes[..]);
         MasterSecret(bytes)
     }
 
@@ -151,9 +151,12 @@ impl MasterSecret {
         let mut age_secret = Zeroizing::new([0u8; 32]);
         expand(INFO_AGE, &mut age_secret[..]);
         let encoded = Zeroizing::new(
-            bech32::encode(AGE_SECRET_KEY_HRP, age_secret.to_base32(), Variant::Bech32)
-                .expect("the prefix is valid")
-                .to_uppercase(),
+            bech32::encode::<Bech32>(
+                Hrp::parse(AGE_SECRET_KEY_HRP).expect("the prefix is valid"),
+                &age_secret[..],
+            )
+            .expect("32 bytes fit")
+            .to_uppercase(),
         );
         let identity: age::x25519::Identity =
             encoded.parse().expect("32 bytes make a valid identity");
@@ -195,12 +198,8 @@ impl RecoveryPhrase {
 
     /// `count` different word positions (0-based, in order) to ask back before a folder becomes private.
     pub fn quiz(&self, count: usize) -> Vec<usize> {
-        let mut positions = sample(
-            &mut rand::rngs::OsRng,
-            self.0.len(),
-            count.min(self.0.len()),
-        )
-        .into_vec();
+        let mut positions =
+            sample(&mut rand::rng(), self.0.len(), count.min(self.0.len())).into_vec();
         positions.sort_unstable();
         positions
     }
@@ -242,6 +241,11 @@ impl FileMeta {
 }
 
 /// The keys of the account's private folders, derived from its master secret.
+///
+/// Format v1 uses age's classic X25519 recipient, which age 0.13 marks deprecated in favour of its
+/// post-quantum one. It stays for v1 on purpose: the spec, the test vectors and the phone's implementation all
+/// depend on it. A post-quantum recipient is a candidate for a format v2.
+#[allow(deprecated)]
 pub struct VaultKeys {
     identity: age::x25519::Identity,
     recipient: age::x25519::Recipient,
@@ -323,11 +327,11 @@ impl VaultKeys {
         plain[..16].copy_from_slice(&meta.md5);
         plain[16..].copy_from_slice(&meta.size.to_be_bytes());
         let mut nonce = [0u8; NONCE_LEN];
-        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        os_random(&mut nonce);
         let sealed = self
             .cipher()
             .encrypt(
-                XNonce::from_slice(&nonce),
+                &XNonce::try_from(&nonce[..]).expect("24 bytes"),
                 Payload {
                     msg: &plain[..],
                     aad: META_AAD,
@@ -352,7 +356,7 @@ impl VaultKeys {
         let plain = Zeroizing::new(
             self.cipher()
                 .decrypt(
-                    XNonce::from_slice(nonce),
+                    &XNonce::try_from(nonce).expect("24 bytes"),
                     Payload {
                         msg: ciphertext,
                         aad: META_AAD,
@@ -369,6 +373,13 @@ impl VaultKeys {
     fn cipher(&self) -> XChaCha20Poly1305 {
         XChaCha20Poly1305::new_from_slice(&self.metadata[..]).expect("a 32-byte key")
     }
+}
+
+/// Bytes straight from the operating system's random number generator.
+fn os_random(buf: &mut [u8]) {
+    rand::rngs::SysRng
+        .try_fill_bytes(buf)
+        .expect("the operating system's random number generator works");
 }
 
 /// Counts what goes through to the inner writer.

@@ -17,8 +17,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use drivesync_core::{CancelFlag, StoreError, StoreResult};
 use drivesync_drive::AuthProvider;
 use drivesync_drive::http::{Method, Reply, Request, ReqwestTransport, Transport};
-use rand::Rng;
-use rand::distributions::Alphanumeric;
+use rand::RngExt;
+use rand::distr::Alphanumeric;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -74,7 +74,7 @@ pub struct Pkce {
 
 impl Pkce {
     pub fn new() -> Self {
-        let verifier: String = rand::thread_rng()
+        let verifier: String = rand::rng()
             .sample_iter(&Alphanumeric)
             .take(64)
             .map(char::from)
@@ -98,7 +98,7 @@ impl Default for Pkce {
 }
 
 fn random_state() -> String {
-    rand::thread_rng()
+    rand::rng()
         .sample_iter(&Alphanumeric)
         .take(32)
         .map(char::from)

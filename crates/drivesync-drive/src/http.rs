@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use drivesync_core::{CancelFlag, StoreError, StoreResult};
-use rand::Rng;
+use rand::RngExt;
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,7 +253,7 @@ impl BackoffPolicy {
     pub fn delay_ms(&self, attempt: u32, retry_after_ms: Option<u64>) -> u64 {
         let exponential = (self.base_delay_ms << attempt.min(20)).min(self.max_delay_ms);
         let jitter = if self.base_delay_ms > 0 {
-            rand::thread_rng().gen_range(0..self.base_delay_ms)
+            rand::rng().random_range(0..self.base_delay_ms)
         } else {
             0
         };

@@ -14,7 +14,7 @@ drivesync-auth = { path = "../drivesync-auth" }
 drivesync-local = { path = "../drivesync-local" }
 drivesync-db = { path = "../drivesync-db" }
 drivesync-vault = { path = "../drivesync-vault" }
-md-5 = "0.10"
+md-5 = "0.11"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 tracing = "0.1"
 serde = { version = "1", features = ["derive"] }

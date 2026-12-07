@@ -7,9 +7,6 @@ all-features = false
 unmaintained = "workspace"
 yanked = "deny"
 ignore = [
-  # curve25519-dalek 4.1.3's AVX-512 bug needs a nightly compiler to be reachable (this project builds on stable,
-  # rust-toolchain.toml), and x25519 x-only multiplication, all that age uses, is unaffected.
-  { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only on nightly; x25519 unaffected" },
   # chrono is flagged unmaintained, with no vulnerability and no successor version; replacing it is a separate
   # refactor (the time crate).
   { id = "RUSTSEC-2026-0543", reason = "unmaintained only; replacement tracked separately" },

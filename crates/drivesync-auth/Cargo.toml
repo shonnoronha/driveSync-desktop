@@ -13,9 +13,9 @@ drivesync-core = { path = "../drivesync-core" }
 drivesync-drive = { path = "../drivesync-drive" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 base64 = "0.22"
-rand = "0.8"
+rand = "0.10"
 url = "2"
 tracing = "0.1"
 
