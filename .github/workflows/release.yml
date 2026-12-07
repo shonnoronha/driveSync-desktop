@@ -3,6 +3,11 @@
 # Secrets (Settings → Secrets and variables → Actions):
 #   DRIVESYNC_DESKTOP_CLIENT_ID      the Google OAuth "Desktop app" client id (sign-in does not work without it)
 #   DRIVESYNC_DESKTOP_CLIENT_SECRET  its secret (not treated as confidential by Google, but still never committed)
+#   TAURI_SIGNING_PRIVATE_KEY        the updater signing key (contents of the private key file); installed copies
+#                                    only accept updates signed with it
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password (empty if it has none)
+#
+# Publishing the draft makes it the latest release, whose latest.json installed copies read to find the update.
 name: Release
 
 on:
@@ -21,6 +26,8 @@ jobs:
       CARGO_BUILD_JOBS: 4
       DRIVESYNC_DESKTOP_CLIENT_ID: ${{ secrets.DRIVESYNC_DESKTOP_CLIENT_ID }}
       DRIVESYNC_DESKTOP_CLIENT_SECRET: ${{ secrets.DRIVESYNC_DESKTOP_CLIENT_SECRET }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -42,15 +49,21 @@ jobs:
       - name: Tests
         run: cargo test # the crates; the shell is checked by the bundle build below
 
-      - name: Build AppImage, deb and rpm
-        working-directory: app/src-tauri
-        run: cargo tauri build
-
-      - name: Checksums
+      - name: Version matches the tag
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          mkdir -p out
-          find target/release/bundle \( -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' \) -exec cp {} out/ \;
-          cd out && sha256sum * > SHA256SUMS
+          version=$(python3 -c "import json; print(json.load(open('app/src-tauri/tauri.conf.json'))['version'])")
+          test "v$version" = "${GITHUB_REF_NAME}" || { echo "tauri.conf.json says $version, the tag is ${GITHUB_REF_NAME}"; exit 1; }
+
+      - name: Build AppImage, deb and rpm (signed for the updater)
+        working-directory: app/src-tauri
+        run: cargo tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+
+      - name: Packages, checksums and the updater feed
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          case "$tag" in v*) ;; *) tag="v$(python3 -c "import json; print(json.load(open('app/src-tauri/tauri.conf.json'))['version'])")" ;; esac
+          scripts/release-assets.py target/release/bundle out "$tag" "${GITHUB_REPOSITORY}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

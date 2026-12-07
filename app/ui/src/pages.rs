@@ -489,6 +489,75 @@ pub fn StorageWarning() -> impl IntoView {
     }
 }
 
+/// Settings: this version, a newer one if there is, "Check now" and "Install and restart".
+#[component]
+fn UpdatesRow() -> impl IntoView {
+    let c = ctx();
+    let checking = RwSignal::new(false);
+    let installing = RwSignal::new(false);
+    let note: RwSignal<Option<String>> = RwSignal::new(None);
+    let check = move |_| {
+        checking.set(true);
+        note.set(None);
+        spawn_local(async move {
+            match api::invoke0::<Option<String>>(cmd::CHECK_UPDATES).await {
+                Ok(None) => note.set(Some("Drive Sync is up to date.".into())),
+                Ok(Some(_)) => c.refresh(),
+                Err(e) => note.set(Some(e)),
+            }
+            checking.set(false);
+        });
+    };
+    let install = move |_| {
+        installing.set(true);
+        note.set(Some("Downloading and checking the update…".into()));
+        spawn_local(async move {
+            // On success the app restarts and this never returns.
+            if let Err(e) = api::invoke0::<()>(cmd::INSTALL_UPDATE).await {
+                note.set(Some(e));
+            }
+            installing.set(false);
+        });
+    };
+    let update = move || c.state.get().and_then(|s| s.update);
+    view! {
+        <div class="row">
+            {icon(icons::SYNC)}
+            <span class="row-main">
+                <span>
+                    {move || match update() {
+                        Some(v) => format!("Version {v} is ready to install"),
+                        None => "Updates".to_string(),
+                    }}
+                </span>
+                <span class="quiet">
+                    {move || note.get().unwrap_or_else(|| match update() {
+                        Some(_) => "Signed by the project; your password may be asked to install it. Drive Sync restarts afterwards.".into(),
+                        None => format!("You have version {}.", c.state.get().map(|s| s.version).unwrap_or_default()),
+                    })}
+                </span>
+            </span>
+            {move || {
+                if update().is_some() {
+                    view! {
+                        <button class="filled-button" disabled=move || installing.get() on:click=install>
+                            {move || if installing.get() { "Installing…" } else { "Install and restart" }}
+                        </button>
+                    }
+                        .into_any()
+                } else {
+                    view! {
+                        <button class="tonal-button" disabled=move || checking.get() on:click=check>
+                            {move || if checking.get() { "Checking…" } else { "Check now" }}
+                        </button>
+                    }
+                        .into_any()
+                }
+            }}
+        </div>
+    }
+}
+
 #[component]
 pub fn SettingsPage() -> impl IntoView {
     let c = ctx();
@@ -704,6 +773,8 @@ pub fn SettingsPage() -> impl IntoView {
 
             <h3 class="section">"About"</h3>
             <div class="group">
+                <UpdatesRow />
+                {switch("Check for updates automatically", "Asks GitHub for a newer release every few hours. Updates are signed and installed only when you say so.", |s| s.check_for_updates, |s, v| s.check_for_updates = v)}
                 <div class="row">
                     <img src="logo.svg" alt="" width="32" height="32" />
                     <span class="row-main">

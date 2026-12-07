@@ -16,13 +16,13 @@ drivesync-db = { path = "../drivesync-db" }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 tracing = "0.1"
 serde = { version = "1", features = ["derive"] }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 drivesync-core = { path = "../drivesync-core", features = ["testing"] }
 drivesync-drive = { path = "../drivesync-drive", features = ["testing"] }
 tempfile = "3"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [lints]
 workspace = true

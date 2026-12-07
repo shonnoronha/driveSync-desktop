@@ -234,6 +234,18 @@ fn Shell() -> impl IntoView {
                             }
                         })
                 }}
+                {move || {
+                    c.state
+                        .get()
+                        .and_then(|s| s.update)
+                        .map(|v| {
+                            view! {
+                                <button class="update-chip nav-label" on:click=move |_| c.page.set(Page::Settings)>
+                                    {format!("Update {v} ready")}
+                                </button>
+                            }
+                        })
+                }}
                 <div class="account nav-label">
                     {move || c.state.get().and_then(|s| s.email).unwrap_or_default()}
                 </div>

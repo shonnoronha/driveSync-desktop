@@ -50,6 +50,10 @@ pub mod cmd {
     pub const STORAGE: &str = "storage";
     /// What a folder's recycle folder holds (`FolderArgs` → `FolderSummaryView`).
     pub const RECYCLED: &str = "recycled";
+    /// Asks GitHub for a newer version now → `Option<String>` (the version).
+    pub const CHECK_UPDATES: &str = "check_updates";
+    /// Downloads, verifies and installs the update, then restarts the app.
+    pub const INSTALL_UPDATE: &str = "install_update";
     pub const QUIT: &str = "quit";
 }
 
@@ -174,6 +178,8 @@ pub struct AppState {
     pub system_dark: Option<bool>,
     /// When every folder is next fully checked (ms since the epoch); `None` while paused.
     pub next_check_at: Option<i64>,
+    /// A newer version of the app, found by the last update check.
+    pub update: Option<String>,
     pub folders: Vec<FolderView>,
     pub pending_conflicts: usize,
     pub settings: SettingsView,

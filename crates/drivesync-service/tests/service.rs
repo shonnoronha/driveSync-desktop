@@ -802,7 +802,7 @@ fn zip_text(path: &std::path::Path) -> HashMap<String, String> {
         let mut f = zip.by_index(i).unwrap();
         let mut text = String::new();
         f.read_to_string(&mut text).unwrap();
-        out.insert(f.name().to_string(), text);
+        out.insert(f.name().unwrap().to_string(), text);
     }
     out
 }

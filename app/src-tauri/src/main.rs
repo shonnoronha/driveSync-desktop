@@ -5,6 +5,7 @@
 
 mod commands;
 mod tray;
+mod updates;
 mod views;
 
 use std::sync::{Arc, Mutex};
@@ -124,6 +125,7 @@ fn main() {
             Some(vec!["--background"]),
         ))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(|window, event| match event {
             // A folder dropped on the window starts "Add folder" with it.
             tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
@@ -145,6 +147,7 @@ fn main() {
             sign_in: Mutex::new(None),
             system_dark: Mutex::new(drivesync_platform::appearance::prefers_dark()),
             pending_page: Mutex::new(None),
+            update: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
@@ -175,6 +178,8 @@ fn main() {
             commands::take_page,
             commands::storage,
             commands::recycled,
+            commands::check_updates,
+            commands::install_update,
             commands::quit,
         ])
         .setup(move |tauri_app| {
@@ -184,6 +189,7 @@ fn main() {
                 move |notice| show_window(&clicked, notice_page(notice).as_deref()),
             )));
             tray::create(&handle)?;
+            updates::start(handle.clone());
             let events = handle.clone();
             app.subscribe(move |event| match event {
                 Event::Progress { pair_id, progress } => {

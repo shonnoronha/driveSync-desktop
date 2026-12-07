@@ -166,28 +166,48 @@ fn build_menu(handle: &AppHandle, line: &str, paused: bool) -> tauri::Result<Men
         .collect();
     let recent_menu = Submenu::with_items(handle, "Recent files", true, &recent_refs)?;
 
+    let update = handle
+        .try_state::<Shell>()
+        .and_then(|s| s.update.lock().unwrap().clone())
+        .map(|v| {
+            MenuItem::with_id(
+                handle,
+                "update",
+                label(&format!("Install update {v} and restart")),
+                true,
+                None::<&str>,
+            )
+        })
+        .transpose()?;
     let open = MenuItem::with_id(handle, "open", "Open Drive Sync", true, None::<&str>)?;
     let drive = MenuItem::with_id(handle, "drive", "Open Google Drive", true, None::<&str>)?;
     let quit = MenuItem::with_id(handle, "quit", "Quit", true, None::<&str>)?;
     let sep = || PredefinedMenuItem::separator(handle);
     let pause_or_resume: &dyn tauri::menu::IsMenuItem<tauri::Wry> =
         if paused { &resume } else { &pause };
-    Menu::with_items(
-        handle,
-        &[
-            &status,
-            &sep()?,
-            &sync,
-            pause_or_resume,
-            &sep()?,
-            &recent_menu,
-            &sep()?,
-            &open,
-            &drive,
-            &sep()?,
-            &quit,
-        ],
-    )
+    let sep1 = sep()?;
+    let sep2 = sep()?;
+    let sep3 = sep()?;
+    let sep4 = sep()?;
+    let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![
+        &status,
+        &sep1,
+        &sync,
+        pause_or_resume,
+        &sep2,
+        &recent_menu,
+        &sep3,
+    ];
+    if let Some(update) = &update {
+        items.push(update);
+    }
+    items.extend([
+        &open as &dyn tauri::menu::IsMenuItem<tauri::Wry>,
+        &drive,
+        &sep4,
+        &quit,
+    ]);
+    Menu::with_items(handle, &items)
 }
 
 /// The tray icon with a dot of `badge`'s color, or the plain icon.
@@ -236,6 +256,17 @@ fn on_menu(handle: &AppHandle, id: &str) {
                 let _ = drivesync_platform::open_url(&url);
             }
             "quit" => handle.exit(0),
+            "update" => {
+                let handle = handle.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = crate::updates::install(&handle) {
+                        tracing::warn!("update: {e}");
+                        if let Some(shell) = handle.try_state::<Shell>() {
+                            shell.app.announce("The update didn't install", &e);
+                        }
+                    }
+                });
+            }
             _ => {}
         }
     }

@@ -840,6 +840,11 @@ impl App {
             .collect()
     }
 
+    /// A one-off notice from the shell (an update is ready), shown when notifications are on.
+    pub fn announce(&self, title: &str, body: &str) {
+        self.notify(NoticeKind::Info, title, body, None);
+    }
+
     /// The user closed the window. The first time, while syncing goes on in the tray, a notification says so.
     pub fn window_closed(&self) {
         let settings = self.settings();

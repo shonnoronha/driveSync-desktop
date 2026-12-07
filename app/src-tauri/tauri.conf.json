@@ -6,8 +6,15 @@
   "build": {
     "frontendDist": "../ui/dist",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeDevCommand": { "script": "trunk serve", "cwd": "../ui", "wait": false },
-    "beforeBuildCommand": { "script": "trunk build --release", "cwd": "../ui" }
+    "beforeDevCommand": {
+      "script": "trunk serve",
+      "cwd": "../ui",
+      "wait": false
+    },
+    "beforeBuildCommand": {
+      "script": "trunk build --release",
+      "cwd": "../ui"
+    }
   },
   "app": {
     "withGlobalTauri": true,
@@ -18,25 +25,51 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["appimage", "deb", "rpm"],
+    "targets": [
+      "appimage",
+      "deb",
+      "rpm"
+    ],
     "category": "Utility",
     "shortDescription": "Two-way sync between folders on this computer and Google Drive",
     "longDescription": "Keeps chosen folders on this computer in two-way sync with folders inside Drive Sync in your Google Drive, the same folders the Drive Sync Android app uses.",
     "copyright": "",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png", "icons/icon.ico"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
     "linux": {
       "deb": {
-        "depends": ["libwebkit2gtk-4.1-0", "libayatana-appindicator3-1", "libsecret-1-0"],
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libayatana-appindicator3-1",
+          "libsecret-1-0"
+        ],
         "files": {
           "/usr/share/metainfo/io.github.drivesync.desktop.metainfo.xml": "../../packaging/linux/io.github.drivesync.desktop.metainfo.xml"
         }
       },
       "rpm": {
-        "depends": ["webkit2gtk4.1", "libayatana-appindicator-gtk3", "libsecret"]
+        "depends": [
+          "webkit2gtk4.1",
+          "libayatana-appindicator-gtk3",
+          "libsecret"
+        ]
       },
       "appimage": {
         "bundleMediaFramework": false
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI2QjFGOTZBNEI5NUU5RjAKUldUdzZaVkxhdm14SnF2cmQ0WjUySmdnSXRSUGM2YlpqN3pzSjN3NEFKZDVhd3RNYkE5ZmExTjAK",
+      "endpoints": [
+        "https://github.com/shonnoronha/driveSync-desktop/releases/latest/download/latest.json"
+      ]
     }
   }
 }

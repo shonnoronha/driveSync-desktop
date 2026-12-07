@@ -22,6 +22,8 @@ pub struct Shell {
     pub system_dark: Mutex<Option<bool>>,
     /// The page a window that is still loading should open on.
     pub pending_page: Mutex<Option<String>>,
+    /// A newer version found by the last update check.
+    pub update: Mutex<Option<String>>,
 }
 
 type Res<T> = Result<T, String>;
@@ -68,6 +70,7 @@ pub fn state(shell: &Shell) -> AppState {
             .to_string()
         }),
         system_dark: *shell.system_dark.lock().unwrap(),
+        update: shell.update.lock().unwrap().clone(),
         next_check_at: app
             .next_check()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -519,6 +522,18 @@ pub async fn recycled(shell: State<'_, Shell>, args: FolderArgs) -> Res<FolderSu
         })
     })
     .await
+}
+
+/// "Check now" in Settings: the newer version, or `None` when up to date.
+#[tauri::command]
+pub async fn check_updates(handle: AppHandle) -> Res<Option<String>> {
+    blocking(move || crate::updates::check(&handle)).await
+}
+
+/// "Install and restart": returns only on failure (success restarts the app).
+#[tauri::command]
+pub async fn install_update(handle: AppHandle) -> Res<()> {
+    blocking(move || crate::updates::install(&handle)).await
 }
 
 #[tauri::command]

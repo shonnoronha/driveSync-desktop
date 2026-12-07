@@ -373,3 +373,7 @@ code.command {
 .warn-text { color: var(--warn); margin: 4px 4px 0; }
 .progress.meter { margin: 6px 0 2px; max-width: 320px; }
 .progress.warn span { background: var(--warn); }
+.update-chip {
+  margin: 4px 8px; padding: 6px 12px; border: 0; border-radius: 999px; cursor: pointer; text-align: left;
+  background: var(--primary-container); color: var(--on-primary-container); font: inherit; font-size: 13px;
+}
