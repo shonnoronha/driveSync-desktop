@@ -12,11 +12,11 @@ publish.workspace = true
 testing = ["dep:md-5"]
 
 [dependencies]
-md-5 = { version = "0.10", optional = true }
+md-5 = { version = "0.11", optional = true }
 
 [dev-dependencies]
 drivesync-core = { path = ".", features = ["testing"] }
-md-5 = "0.10"
+md-5 = "0.11"
 
 [lints]
 workspace = true
