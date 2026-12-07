@@ -390,3 +390,4 @@ code.command {
   user-select: text; -webkit-user-select: text;
 }
 .phrase-input { width: 100%; resize: vertical; font: 14px/1.5 ui-monospace, monospace; }
+.private-row > span { display: flex; flex-direction: column; gap: 2px; }

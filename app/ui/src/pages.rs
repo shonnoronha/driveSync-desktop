@@ -4,7 +4,7 @@ use drivesync_ipc::*;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::{api, ctx, icon, icons};
+use crate::{Ctx, api, ctx, icon, icons};
 
 #[component]
 pub fn Onboarding() -> impl IntoView {
@@ -381,8 +381,10 @@ pub fn ActivityPage() -> impl IntoView {
     }
 }
 
-pub fn open_url(url: &'static str) {
-    ctx().act(async move {
+/// Opens a web page in the browser. Takes the context: it is only available while a view is being built, not
+/// in event handlers or after an `await`.
+pub fn open_url(c: Ctx, url: &'static str) {
+    c.act(async move {
         api::invoke(
             cmd::OPEN_URL,
             &UrlArgs {
@@ -420,6 +422,7 @@ fn storage_text(s: &StorageView) -> String {
 /// Settings: how full the Google account's storage is.
 #[component]
 fn StorageRow() -> impl IntoView {
+    let c = ctx();
     let storage = RwSignal::new(None);
     load_storage(storage);
     view! {
@@ -453,9 +456,9 @@ fn StorageRow() -> impl IntoView {
                         .get()
                         .and_then(|s| s.ok())
                         .filter(|s| s.trash > 0)
-                        .map(|_| view! { <button class="text-button" on:click=|_| open_url(DRIVE_TRASH_URL)>"Drive's trash"</button> })
+                        .map(|_| view! { <button class="text-button" on:click=move |_| open_url(c, DRIVE_TRASH_URL)>"Drive's trash"</button> })
                 }}
-                <button class="text-button" on:click=|_| open_url(MANAGE_STORAGE_URL)>"Manage"</button>
+                <button class="text-button" on:click=move |_| open_url(c, MANAGE_STORAGE_URL)>"Manage"</button>
             </div>
         </div>
     }
@@ -464,6 +467,7 @@ fn StorageRow() -> impl IntoView {
 /// Folders: a warning while the Google storage is nearly full (syncing stops when it is full).
 #[component]
 pub fn StorageWarning() -> impl IntoView {
+    let c = ctx();
     let storage = RwSignal::new(None);
     load_storage(storage);
     move || {
@@ -479,8 +483,8 @@ pub fn StorageWarning() -> impl IntoView {
                             <strong>"Your Google storage is almost full"</strong>
                             <p>{format!("{}. When it is full, nothing more can be uploaded.", storage_text(&s))}</p>
                             <div class="actions">
-                                <button class="tonal-button" on:click=|_| open_url(DRIVE_TRASH_URL)>"Open Drive's trash"</button>
-                                <button class="text-button" on:click=|_| open_url(MANAGE_STORAGE_URL)>"Manage storage"</button>
+                                <button class="tonal-button" on:click=move |_| open_url(c, DRIVE_TRASH_URL)>"Open Drive's trash"</button>
+                                <button class="text-button" on:click=move |_| open_url(c, MANAGE_STORAGE_URL)>"Manage storage"</button>
                             </div>
                         </div>
                     </div>

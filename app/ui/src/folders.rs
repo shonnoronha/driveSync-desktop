@@ -627,7 +627,7 @@ fn Overview(id: String, detail: RwSignal<Option<FolderDetail>>) -> impl IntoView
                     <span>"Deleted on this computer"</span>
                     <span class="quiet">"Go to Google Drive's trash, which keeps them for 30 days."</span>
                 </span>
-                <button class="text-button" on:click=|_| crate::pages::open_url(DRIVE_TRASH_URL)>"Drive's trash"</button>
+                <button class="text-button" on:click=move |_| crate::pages::open_url(c, DRIVE_TRASH_URL)>"Drive's trash"</button>
             </div>
         </div>
         <h3 class="section">"Recent activity"</h3>
@@ -795,7 +795,7 @@ fn FolderSettingsForm(folder: FolderView) -> impl IntoView {
         };
         c.act(async move {
             api::invoke::<_, ()>(cmd::UPDATE_FOLDER, &args).await?;
-            ctx().toast.set(Some("Saved".into()));
+            c.toast.set(Some("Saved".into()));
             Ok(())
         });
     };
@@ -1111,6 +1111,7 @@ enum KeyStep {
 /// after the check passes.
 #[component]
 fn RecoveryKit(on_done: Callback<()>, on_cancel: Callback<()>) -> impl IntoView {
+    let c = ctx();
     let kit: RwSignal<Option<Result<RecoveryKitView, String>>> = RwSignal::new(None);
     let saved = RwSignal::new(false);
     let answers: RwSignal<Vec<String>> = RwSignal::new(vec![String::new(); 3]);
@@ -1135,7 +1136,7 @@ fn RecoveryKit(on_done: Callback<()>, on_cancel: Callback<()>) -> impl IntoView 
         spawn_local(async move {
             match api::invoke::<_, ()>(cmd::VAULT_CONFIRM, &args).await {
                 Ok(()) => {
-                    ctx().refresh();
+                    c.refresh();
                     on_done.run(());
                 }
                 Err(e) => error.set(Some(e)),
@@ -1200,6 +1201,7 @@ fn RecoveryKit(on_done: Callback<()>, on_cancel: Callback<()>) -> impl IntoView 
 /// Another computer: the 24 words bring the account's key back.
 #[component]
 pub fn EnterPhrase(on_done: Callback<()>, on_cancel: Callback<()>) -> impl IntoView {
+    let c = ctx();
     let phrase = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let error: RwSignal<Option<String>> = RwSignal::new(None);
@@ -1212,7 +1214,7 @@ pub fn EnterPhrase(on_done: Callback<()>, on_cancel: Callback<()>) -> impl IntoV
             match api::invoke::<_, ()>(cmd::VAULT_RESTORE, &args).await {
                 Ok(()) => {
                     phrase.set(String::new());
-                    ctx().refresh();
+                    c.refresh();
                     on_done.run(());
                 }
                 Err(e) => error.set(Some(e)),
