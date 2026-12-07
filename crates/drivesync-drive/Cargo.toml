@@ -20,6 +20,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 rand = "0.8"
 url = "2"
 md-5 = { version = "0.10", optional = true }
+tempfile = "3"
 
 [dev-dependencies]
 drivesync-core = { path = "../drivesync-core", features = ["testing"] }

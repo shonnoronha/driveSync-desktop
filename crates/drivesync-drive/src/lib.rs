@@ -9,9 +9,9 @@ pub mod store;
 #[cfg(feature = "testing")]
 pub mod fake;
 
-pub use client::{DriveClient, DriveFile, StorageQuota};
+pub use client::{DriveClient, DriveFile, StorageQuota, UploadExtras};
 pub use http::{AuthProvider, BackoffPolicy, Http, ReqwestTransport, StaticToken, Transport};
-pub use store::{DriveRemoteStore, DriveSyncFolders, FolderStatus, PairFolder};
+pub use store::{ContentCodec, DriveRemoteStore, DriveSyncFolders, FolderStatus, PairFolder};
 
 use std::sync::Arc;
 

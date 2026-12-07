@@ -2,14 +2,14 @@
 //! `DriveNames` and `DriveSyncFolders`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{Read, Write};
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
 
 use drivesync_core::{
     AccessMode, RelPath, RemoteEntry, RemoteStore, Snapshot, StoreError, StoreResult,
 };
 
-use crate::client::{DriveClient, DriveFile, epoch_millis, query};
+use crate::client::{DriveClient, DriveFile, UploadExtras, epoch_millis, query};
 
 /// Maps a Drive name to one path segment. Drive allows `/` in names and names like `.` or `..`, which cannot be
 /// path segments. Same interim mapping as the phone until the name-mapping layer lands.
@@ -52,6 +52,33 @@ pub fn to_entry(file: &DriveFile, path: RelPath) -> RemoteEntry {
     }
 }
 
+/// Private folders: turns file contents into what Drive stores and back, and reads each stored file's real
+/// checksum and size from its properties. The sync engine above only ever sees the real contents, so all of its
+/// rules apply unchanged.
+pub trait ContentCodec: Send + Sync {
+    /// The real (MD5 hex, size) of a stored file, from its properties; `None` when it isn't in the stored form.
+    /// Such a file is shown to the engine as a Google-native file, so it is skipped: never downloaded, never
+    /// deleted.
+    fn real_content(&self, app_properties: &BTreeMap<String, String>) -> Option<(String, i64)>;
+    /// Writes the stored form of `content` to `out` and returns the properties to store with it.
+    fn encode(
+        &self,
+        content: &mut dyn Read,
+        out: &mut dyn Write,
+    ) -> StoreResult<BTreeMap<String, String>>;
+    /// Writes the real content of a stored file to `out`.
+    fn decode(&self, stored: &mut dyn Read, out: &mut dyn Write) -> StoreResult<()>;
+    /// The MIME type stored files get.
+    fn mime_type(&self) -> &str;
+}
+
+/// What a file that isn't in the stored form looks like to the engine (a Google-native type: skipped).
+pub const NOT_ENCODED_MIME_TYPE: &str = "application/vnd.google-apps.drivesync-not-encrypted";
+
+fn temp_err(e: std::io::Error) -> StoreError {
+    StoreError::io(format!("can't use a temporary file: {e}"))
+}
+
 /// Keeps `q` well under Drive's query length limit.
 const PARENTS_PER_QUERY: usize = 40;
 const MAX_DEPTH: usize = 256;
@@ -63,6 +90,7 @@ pub struct DriveRemoteStore {
     client: Arc<DriveClient>,
     pair_folder_id: String,
     access_mode: AccessMode,
+    codec: Option<Arc<dyn ContentCodec>>,
 }
 
 impl DriveRemoteStore {
@@ -71,7 +99,35 @@ impl DriveRemoteStore {
             client,
             pair_folder_id: pair_folder_id.into(),
             access_mode: AccessMode::AppFolder,
+            codec: None,
         }
+    }
+
+    /// A private folder: contents go through `codec` both ways.
+    pub fn with_codec(mut self, codec: Arc<dyn ContentCodec>) -> Self {
+        self.codec = Some(codec);
+        self
+    }
+
+    /// The engine's view of a Drive file: with a codec, its real checksum and size (or "not encoded").
+    fn entry(&self, file: &DriveFile, path: RelPath) -> RemoteEntry {
+        let mut entry = to_entry(file, path);
+        if let Some(codec) = &self.codec
+            && !entry.is_folder
+            && !entry.is_google_native()
+        {
+            match codec.real_content(&file.app_properties) {
+                Some((md5, size)) => {
+                    entry.md5 = Some(md5);
+                    entry.size = size;
+                }
+                None => {
+                    entry.md5 = None;
+                    entry.mime_type = NOT_ENCODED_MIME_TYPE.into();
+                }
+            }
+        }
+        entry
     }
 
     pub fn with_access_mode(mut self, mode: AccessMode) -> Self {
@@ -212,7 +268,7 @@ impl RemoteStore for DriveRemoteStore {
                     if file.is_folder() && visited.insert(file.id.clone()) {
                         next.insert(file.id.clone(), Some(path.clone()));
                     }
-                    entries.push(to_entry(&file, path));
+                    entries.push(self.entry(&file, path));
                 }
             }
             level = next;
@@ -224,7 +280,7 @@ impl RemoteStore for DriveRemoteStore {
         let Some(file) = self.client.get_or_none(file_id)?.filter(|f| !f.trashed) else {
             return Ok(None);
         };
-        Ok(self.path_of(&file)?.map(|p| to_entry(&file, p)))
+        Ok(self.path_of(&file)?.map(|p| self.entry(&file, p)))
     }
 
     fn lookup(&self, path: &RelPath) -> StoreResult<Vec<RemoteEntry>> {
@@ -236,7 +292,7 @@ impl RemoteStore for DriveRemoteStore {
         Ok(self
             .children_named(&ids, path.name())?
             .iter()
-            .map(|f| to_entry(f, path.clone()))
+            .map(|f| self.entry(f, path.clone()))
             .collect())
     }
 
@@ -256,21 +312,61 @@ impl RemoteStore for DriveRemoteStore {
         content: &mut dyn Read,
         verify: &mut dyn FnMut() -> StoreResult<bool>,
     ) -> StoreResult<Option<RemoteEntry>> {
-        let uploaded = match replaces_file_id {
-            Some(id) => self
-                .client
-                .upload_replace(id, modified_time, content, verify)?,
-            None => {
-                let parent = self.folder_id_for(path.parent().as_ref())?;
-                self.client
-                    .upload_new(&parent, path.name(), modified_time, content, verify)?
+        // A private folder uploads the encoded form, written to a temporary file first so a resumed upload sends
+        // the same bytes. Reading the whole file before uploading only makes rule 5's check stricter.
+        let mut encoded;
+        let (content, extras): (&mut dyn Read, UploadExtras) = match &self.codec {
+            None => (content, UploadExtras::default()),
+            Some(codec) => {
+                encoded = tempfile::tempfile().map_err(temp_err)?;
+                let app_properties = {
+                    let mut out = BufWriter::new(&mut encoded);
+                    let props = codec.encode(content, &mut out)?;
+                    out.flush().map_err(temp_err)?;
+                    props
+                };
+                encoded.seek(SeekFrom::Start(0)).map_err(temp_err)?;
+                let extras = UploadExtras {
+                    mime_type: Some(codec.mime_type().to_string()),
+                    app_properties,
+                };
+                (&mut encoded, extras)
             }
         };
-        Ok(uploaded.map(|f| to_entry(&f, path.clone())))
+        let uploaded = match replaces_file_id {
+            Some(id) => {
+                self.client
+                    .upload_replace_with(id, modified_time, content, verify, &extras)?
+            }
+            None => {
+                let parent = self.folder_id_for(path.parent().as_ref())?;
+                self.client.upload_new_with(
+                    &parent,
+                    path.name(),
+                    modified_time,
+                    content,
+                    verify,
+                    &extras,
+                )?
+            }
+        };
+        Ok(uploaded.map(|f| self.entry(&f, path.clone())))
     }
 
     fn download(&self, file_id: &str, sink: &mut dyn Write) -> StoreResult<()> {
-        self.client.download(file_id, sink)
+        let Some(codec) = &self.codec else {
+            return self.client.download(file_id, sink);
+        };
+        // The stored form goes to a temporary file, then its real content to `sink` (the engine's hidden temp
+        // file, verified against the real checksum before it replaces anything).
+        let mut stored = tempfile::tempfile().map_err(temp_err)?;
+        {
+            let mut out = BufWriter::new(&mut stored);
+            self.client.download(file_id, &mut out)?;
+            out.flush().map_err(temp_err)?;
+        }
+        stored.seek(SeekFrom::Start(0)).map_err(temp_err)?;
+        codec.decode(&mut std::io::BufReader::new(stored), sink)
     }
 
     fn move_to(&self, file_id: &str, to: &RelPath) -> StoreResult<RemoteEntry> {
@@ -279,7 +375,7 @@ impl RemoteStore for DriveRemoteStore {
             .get_or_none(file_id)?
             .ok_or_else(|| StoreError::io(format!("Drive file {file_id} no longer exists")))?;
         let parent = self.folder_id_for(to.parent().as_ref())?;
-        Ok(to_entry(
+        Ok(self.entry(
             &self
                 .client
                 .move_file(file_id, to.name(), &parent, &current.parents)?,

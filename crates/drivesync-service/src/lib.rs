@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod diagnostics;
+pub mod private_folder;
 pub mod runner;
 pub mod scheduler;
 

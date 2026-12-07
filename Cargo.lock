@@ -1287,6 +1287,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "tempfile",
  "url",
 ]
 
@@ -1328,6 +1329,8 @@ dependencies = [
  "drivesync-db",
  "drivesync-drive",
  "drivesync-local",
+ "drivesync-vault",
+ "md-5",
  "serde",
  "tempfile",
  "tracing",

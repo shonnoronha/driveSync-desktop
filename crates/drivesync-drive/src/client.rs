@@ -41,6 +41,22 @@ pub struct DriveFile {
     pub app_properties: BTreeMap<String, String>,
 }
 
+/// Extra metadata sent with an upload. Private folders send both: their MIME type and the encrypted file's tags.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UploadExtras {
+    pub mime_type: Option<String>,
+    pub app_properties: BTreeMap<String, String>,
+}
+
+impl UploadExtras {
+    fn apply(&self, metadata: &mut DriveFileMetadata) {
+        metadata.mime_type = self.mime_type.clone();
+        if !self.app_properties.is_empty() {
+            metadata.app_properties = Some(self.app_properties.clone());
+        }
+    }
+}
+
 /// The account's storage, shared by Drive, Gmail and Photos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StorageQuota {
@@ -325,12 +341,33 @@ impl DriveClient {
         content: &mut dyn Read,
         verify: &mut dyn FnMut() -> StoreResult<bool>,
     ) -> StoreResult<Option<DriveFile>> {
-        let metadata = DriveFileMetadata {
+        self.upload_new_with(
+            parent_id,
+            name,
+            modified_time,
+            content,
+            verify,
+            &UploadExtras::default(),
+        )
+    }
+
+    /// [`DriveClient::upload_new`] with a MIME type and properties.
+    pub fn upload_new_with(
+        &self,
+        parent_id: &str,
+        name: &str,
+        modified_time: i64,
+        content: &mut dyn Read,
+        verify: &mut dyn FnMut() -> StoreResult<bool>,
+        extras: &UploadExtras,
+    ) -> StoreResult<Option<DriveFile>> {
+        let mut metadata = DriveFileMetadata {
             name: Some(name.into()),
             parents: Some(vec![parent_id.into()]),
             modified_time: Some(rfc3339(modified_time)),
             ..Default::default()
         };
+        extras.apply(&mut metadata);
         let request = Request::new(
             Method::Post,
             format!("{}/upload/drive/v3/files", self.base_url),
@@ -350,10 +387,29 @@ impl DriveClient {
         content: &mut dyn Read,
         verify: &mut dyn FnMut() -> StoreResult<bool>,
     ) -> StoreResult<Option<DriveFile>> {
-        let metadata = DriveFileMetadata {
+        self.upload_replace_with(
+            file_id,
+            modified_time,
+            content,
+            verify,
+            &UploadExtras::default(),
+        )
+    }
+
+    /// [`DriveClient::upload_replace`] with a MIME type and properties (properties are merged into the file's).
+    pub fn upload_replace_with(
+        &self,
+        file_id: &str,
+        modified_time: i64,
+        content: &mut dyn Read,
+        verify: &mut dyn FnMut() -> StoreResult<bool>,
+        extras: &UploadExtras,
+    ) -> StoreResult<Option<DriveFile>> {
+        let mut metadata = DriveFileMetadata {
             modified_time: Some(rfc3339(modified_time)),
             ..Default::default()
         };
+        extras.apply(&mut metadata);
         let request = Request::new(
             Method::Patch,
             format!(

@@ -81,8 +81,8 @@ Subfolders inside a private folder carry no extra tags: they hold nothing to enc
    folder (the temp file is removed).
 4. **Downloads** decrypt into the hidden temp file (`.name.drivesync-part`), then size and MD5 are checked
    against `sealedMeta` before the atomic rename (rule 6 of PRD 3.9).
-5. **Uploads** encrypt the local file to a temporary file in the app's cache first, so a resumed upload sends
-   the same bytes. The local file is checked again after encrypting (rule 5 of PRD 3.9).
+5. **Uploads** encrypt the local file to a temporary file first (deleted automatically), so a resumed upload
+   sends the same bytes. The local file is checked again before the upload completes (rule 5 of PRD 3.9).
 6. Conflict-copy names, the temp suffix, the recycle folder and the ignore rules are unchanged.
 7. In v1 an existing folder can't be switched to private, and a private folder can't be switched back.
 

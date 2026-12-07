@@ -228,6 +228,16 @@ impl FakeDrive {
             .map(|n| n.file.clone())
     }
 
+    /// The stored bytes of a file, exactly (encrypted files aren't text).
+    pub fn bytes(&self, id: &str) -> Option<Vec<u8>> {
+        self.state
+            .lock()
+            .unwrap()
+            .nodes
+            .get(id)
+            .map(|n| n.bytes.clone())
+    }
+
     pub fn content(&self, id: &str) -> Option<String> {
         self.state
             .lock()
@@ -689,8 +699,17 @@ impl State {
         if !is_new {
             self.bump(&id);
         }
-        if let Some(mt) = session.metadata.modified_time {
-            self.nodes.get_mut(&id).unwrap().file.modified_time = Some(mt);
+        {
+            let file = &mut self.nodes.get_mut(&id).unwrap().file;
+            if let Some(mt) = session.metadata.modified_time {
+                file.modified_time = Some(mt);
+            }
+            if let Some(mime) = session.metadata.mime_type {
+                file.mime_type = mime;
+            }
+            if let Some(props) = session.metadata.app_properties {
+                file.app_properties.extend(props);
+            }
         }
         reply_json(200, &self.nodes[&id].file)
     }
