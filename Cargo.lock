@@ -1302,7 +1302,7 @@ dependencies = [
 name = "drivesync-auth"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "drivesync-core",
  "drivesync-drive",
  "keyring",
@@ -1415,7 +1415,7 @@ name = "drivesync-vault"
 version = "0.1.0"
 dependencies = [
  "age",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bech32",
  "bip39",
  "chacha20poly1305",
